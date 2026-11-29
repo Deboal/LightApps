@@ -1,7 +1,7 @@
 // Team builder: 7–10 Pokémon, with the cap meter and each one's signature move.
 import React, { useMemo, useState } from "react";
 import { DEX } from "./dex.js";
-import { BY_ID, makeTeam, OFF_ROLES, DEF_ROLES, ROSTER_MIN, ROSTER_MAX, CAP, bst, teamBST } from "./engine.js";
+import { BY_ID, makeTeam, OFF_ROLES, DEF_ROLES, ROSTER_MIN, ROSTER_MAX, CAP, bst, price, teamCost } from "./engine.js";
 import { moveFor } from "./moves.js";
 import { C, TYPES, PRESETS, Art, TypeChip, btn, CapMeter, MoveTag, ratings } from "./ui.jsx";
 
@@ -12,10 +12,10 @@ export function Picker({ team, side, capped, onDone, onCancel, title }) {
   const [type, setType] = useState("");
   const [sort, setSort] = useState("dex");
   const [open, setOpen] = useState(null);
-  const total = teamBST(ids);
+  const total = teamCost(ids);
   const list = useMemo(() => {
     let l = DEX.filter((p) => (!q || p.name.toLowerCase().includes(q.toLowerCase()) || String(p.id) === q || moveFor(p).name.toLowerCase().includes(q.toLowerCase())) && (!type || p.types.includes(type)));
-    const key = { spe: (p) => -p.spe, atk: (p) => -p.atk, tgh: (p) => -(p.def + p.hp), spa: (p) => -p.spa, spd: (p) => -p.spd, tot: (p) => -bst(p), cheap: (p) => bst(p) }[sort];
+    const key = { spe: (p) => -p.spe, atk: (p) => -p.atk, tgh: (p) => -(p.def + p.hp), spa: (p) => -p.spa, spd: (p) => -p.spd, tot: (p) => -price(p), cheap: (p) => price(p) }[sort];
     if (key) l = l.slice().sort((a, b) => key(a) - key(b));
     return l;
   }, [q, type, sort]);
@@ -32,8 +32,8 @@ export function Picker({ team, side, capped, onDone, onCancel, title }) {
       const id = pool[Math.floor(Math.random() * pool.length)];
       if (n.includes(id)) continue;
       // keep a capped random team legal: leave room for the picks still to come
-      const left = CAP - teamBST(n) - bst(BY_ID.get(id));
-      if (capped && left < (6 - n.length) * 200) continue;
+      const left = CAP - teamCost(n) - price(BY_ID.get(id));
+      if (capped && left < (6 - n.length) * 330) continue;
       n.push(id);
     }
     setIds(n);
@@ -52,11 +52,11 @@ export function Picker({ team, side, capped, onDone, onCancel, title }) {
 
       <div style={{ display: "flex", gap: 6, overflowX: "auto", margin: "10px 0", paddingBottom: 4 }}>
         {PRESETS.map((p) => {
-          const over = capped && teamBST(p.ids) > CAP;
+          const over = capped && teamCost(p.ids) > CAP;
           return (
             <button key={p.name} onClick={() => { setName(p.name.replace(/^Capped: /, "")); setIds(p.ids); }}
               style={{ ...btn(), padding: "6px 10px", fontSize: 12, flex: "none", opacity: over ? 0.55 : 1 }}>
-              {p.name}<span style={{ color: over ? C.bad : C.dim, fontWeight: 500 }}> · {teamBST(p.ids).toLocaleString()}</span>
+              {p.name}<span style={{ color: over ? C.bad : C.dim, fontWeight: 500 }}> · {teamCost(p.ids).toLocaleString()}</span>
             </button>
           );
         })}
@@ -96,14 +96,14 @@ export function Picker({ team, side, capped, onDone, onCancel, title }) {
           {TYPES.map((x) => <option key={x} value={x}>{x}</option>)}
         </select>
         <select value={sort} onChange={(e) => setSort(e.target.value)} style={sel}>
-          <option value="dex">Dex #</option><option value="tot">Total ↓</option><option value="cheap">Total ↑</option><option value="spe">SPD</option><option value="atk">PWR</option>
+          <option value="dex">Dex #</option><option value="tot">Price ↓</option><option value="cheap">Price ↑</option><option value="spe">SPD</option><option value="atk">PWR</option>
           <option value="tgh">TGH</option><option value="spa">ARM</option><option value="spd">AWR</option>
         </select>
       </div>
 
       <div>
         {list.map((p) => {
-          const on = ids.includes(p.id), r = ratings(p), cost = bst(p), afford = on || cost <= room;
+          const on = ids.includes(p.id), r = ratings(p), cost = price(p), afford = on || (ids.length >= 7 ? cost / 2 : cost) <= room;
           const m = moveFor(p);
           return (
             <div key={p.id} style={{ marginBottom: 4, background: on ? "#2a3d1e" : C.panel, border: `1px solid ${on ? C.accent : C.line}`, borderRadius: 10, opacity: !on && (full || !afford) ? 0.5 : 1 }}>
@@ -114,7 +114,7 @@ export function Picker({ team, side, capped, onDone, onCancel, title }) {
                     <span style={{ fontWeight: 800 }}>{p.name}</span>
                     <span style={{ color: C.dim, fontSize: 11 }}>#{p.id} · {p.w} kg</span>
                     {p.types.map((x) => <TypeChip key={x} t={x} />)}
-                    <span style={{ marginLeft: "auto", fontSize: 11, color: afford ? C.dim : C.bad, fontWeight: 700 }}>{cost}</span>
+                    <span title={`base-stat total ${bst(p)}`} style={{ marginLeft: "auto", fontSize: 11, color: afford ? C.accent : C.bad, fontWeight: 700 }}>${cost}</span>
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", fontSize: 11, color: C.dim, marginTop: 2 }}>
                     {Object.entries(r).map(([k, v]) => <span key={k}>{k} <b style={{ color: C.text }}>{v}</b></span>)}

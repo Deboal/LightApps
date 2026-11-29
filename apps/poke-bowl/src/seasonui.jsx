@@ -1,6 +1,6 @@
 // Season mode screens: standings, this week's game, evolutions, leaders, roster.
 import React, { useState } from "react";
-import { BY_ID, Game, pickWeather, teamBST, CAP } from "./engine.js";
+import { BY_ID, Game, pickWeather, teamCost, CAP } from "./engine.js";
 import { newSeason, standings, currentGames, teamOf, simGame, recordGame, finishWeek, weekName, leaders, xpToEvolve, canEvolve } from "./season.js";
 import { GameScreen } from "./game.jsx";
 import { C, Art, btn, Section, load, save, lineFor } from "./ui.jsx";
@@ -12,7 +12,7 @@ export function SeasonHome({ userTeam, onBack, onEditTeam }) {
   const [playing, setPlaying] = useState(null);
   const [tab, setTab] = useState("table");
   const commit = (next) => { save(KEY, next); setS({ ...next }); };
-  const legal = teamBST(userTeam.ids) <= CAP;
+  const legal = teamCost(userTeam.ids) <= CAP;
 
   if (!S) {
     return (
@@ -20,13 +20,13 @@ export function SeasonHome({ userTeam, onBack, onEditTeam }) {
         <button onClick={onBack} style={{ ...btn(), padding: "6px 12px", fontSize: 13 }}>← Back</button>
         <div style={{ fontSize: 26, fontWeight: 900, marginTop: 12 }}>Season</div>
         <div style={{ color: C.dim, fontSize: 14, margin: "6px 0 14px" }}>
-          Eight teams, all built to the {CAP.toLocaleString()} base-stat cap. Seven weeks, then the top four play off for the Poké Bowl.
+          Eight teams, all built to the {CAP.toLocaleString()} salary cap. Seven weeks, then the top four play off for the Poké Bowl.
           Your Pokémon earn experience from what they do on the field and evolve between games — and evolving can take you past the cap, which is the point.
         </div>
         <div style={{ background: C.panel, borderRadius: 14, padding: 12, border: `1px solid ${legal ? C.line : C.bad}` }}>
           <div style={{ fontWeight: 800 }}>{userTeam.name}</div>
           <div style={{ display: "flex", gap: 2, margin: "6px 0", flexWrap: "wrap" }}>{userTeam.ids.map((id, i) => <Art key={i} id={id} size={36} />)}</div>
-          <div style={{ fontSize: 12, color: legal ? C.dim : C.bad }}>{teamBST(userTeam.ids).toLocaleString()} / {CAP.toLocaleString()}{legal ? "" : " — over the cap; trim it to start a season"}</div>
+          <div style={{ fontSize: 12, color: legal ? C.dim : C.bad }}>Salary {teamCost(userTeam.ids).toLocaleString()} / {CAP.toLocaleString()}{legal ? "" : " — over the cap; trim it to start a season"}</div>
           <button onClick={onEditTeam} style={{ ...btn(), padding: "6px 12px", fontSize: 13, marginTop: 8 }}>Edit team</button>
         </div>
         <button disabled={!legal} onClick={() => commit(newSeason(userTeam))} style={{ ...btn(legal ? C.accent : C.panel2, legal ? "#111" : C.dim), width: "100%", marginTop: 14, fontSize: 18, padding: 16 }}>Start the season</button>

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Game, makeTeam, teamGrades, simSeries, pickWeather, WEATHER, OFF_ROLES, DEF_ROLES, CAP, teamBST } from "./engine.js";
+import { Game, makeTeam, teamGrades, simSeries, pickWeather, WEATHER, OFF_ROLES, DEF_ROLES, CAP, teamCost } from "./engine.js";
 import { EFFECTS } from "./moves.js";
 import { Picker } from "./picker.jsx";
 import { GameScreen } from "./game.jsx";
@@ -98,7 +98,7 @@ function Setup({ teams, built, weather, setWeather, mode, setMode, capped, setCa
   };
   useEffect(() => setOdds(null), [teams, weather]);
   const wx = weather === "random" ? null : WEATHER[weather];
-  const illegal = capped && (teamBST(teams[0].ids) > CAP || teamBST(teams[1].ids) > CAP);
+  const illegal = capped && (teamCost(teams[0].ids) > CAP || teamCost(teams[1].ids) > CAP);
   const pct = (x) => Math.round((x / odds.n) * 100);
   return (
     <div style={{ maxWidth: 560, margin: "0 auto", padding: "calc(env(safe-area-inset-top) + 16px) 16px 40px" }}>
@@ -123,11 +123,11 @@ function Setup({ teams, built, weather, setWeather, mode, setMode, capped, setCa
 
       <Section title="Team building">
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-          <Chip on={capped} onClick={() => setCapped(true)}>Capped: {CAP.toLocaleString()} base stats</Chip>
+          <Chip on={capped} onClick={() => setCapped(true)}>Salary cap: {CAP.toLocaleString()}</Chip>
           <Chip on={!capped} onClick={() => setCapped(false)}>Unlimited</Chip>
         </div>
         <div style={{ color: C.dim, fontSize: 12, marginTop: 6 }}>
-          {capped ? "Each roster of 7–10 may spend 3,500 base-stat points in all — about 500 a starter, or 350 with a full bench. Mewtwo costs 680." : "Pick anyone. (Win rates then mostly follow base-stat totals: the legends win ~85%.)"}
+          {capped ? "Each roster of 7–10 has 3,500 to spend. A Pokémon's price is the points it adds to a game, measured over thousands of simulated games — not its base-stat total. Bench players cost half." : "Pick anyone. (Then the legends win ~85% of the time.)"}
         </div>
       </Section>
 
@@ -194,7 +194,7 @@ function Rules() {
       {row("Types", "Every tackle uses the tackler's best type against the ball carrier's. A blocker whose type can't touch the rusher's (Normal on Ghost, Electric on Ground) can't hold it.")}
       {row("Size", "Drawn from canon height, but every body takes the same space: height is a look, not a stat.")}
       {row("Bench", "Up to 3 extra Pokémon. Tired starters come out for whoever on the bench is worth more at that spot right now.")}
-      {row("Cap", `In capped play a roster may spend ${CAP.toLocaleString()} base-stat points.`)}
+      {row("Cap", `In capped play a roster may spend ${CAP.toLocaleString()}. A Pokémon's price follows the points it adds to a game when it is on the field, measured over thousands of simulated games between random teams. The bench costs half. (Base-stat total was the first price and the wrong one: heavy Rock-types and fast Psychic quarterbacks were bargains.)`)}
       {row("Kicks", "Kickoffs and punts are returned live. After a touchdown, kick for one or go for two from the 2.")}
       <div style={{ marginTop: 10, fontWeight: 800 }}>Signature moves — one per Pokémon, once a game, called with a play</div>
       {Object.entries(EFFECTS).map(([k, e]) => row(names[k] ? "✦" : k, <span><b style={{ color: "#d6c3ff" }}>{names[k]}</b> — {e.text}</span>))}

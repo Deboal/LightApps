@@ -4,7 +4,7 @@
 // trusting them to agree is not safe: Math.exp and friends may differ in the
 // last bit between Safari and Chrome, and a football play amplifies that.)
 import React, { useEffect, useRef, useState } from "react";
-import { Game, makeTeam, pickWeather, teamBST } from "./engine.js";
+import { Game, makeTeam, pickWeather, teamCost } from "./engine.js";
 import { drawScene, frameView, frameAt, recLength } from "./render.js";
 import { encodePlay, decodePlay } from "./wire.js";
 import { room, newCode, cleanCode, available, local } from "./net.js";
@@ -144,7 +144,7 @@ export function Versus({ myTeam, weather, onBack }) {
         <div style={{ color: C.dim, fontSize: 14, margin: "6px 0 14px" }}>Two phones, one game. Each of you calls your own plays and moves in secret; the snap reveals them.</div>
         <div style={{ background: C.panel, borderRadius: 14, padding: 12 }}>
           <div style={{ fontSize: 12, color: C.dim }}>Your team</div>
-          <div style={{ fontWeight: 800 }}>{myTeam.name} <span style={{ color: C.dim, fontWeight: 400, fontSize: 12 }}>· {teamBST(myTeam.ids).toLocaleString()} base stats</span></div>
+          <div style={{ fontWeight: 800 }}>{myTeam.name} <span style={{ color: C.dim, fontWeight: 400, fontSize: 12 }}>· salary {teamCost(myTeam.ids).toLocaleString()}</span></div>
           <div style={{ display: "flex", gap: 2, marginTop: 6, flexWrap: "wrap" }}>{myTeam.ids.map((id, i) => <Art key={i} id={id} size={34} />)}</div>
           <div style={{ fontSize: 11, color: C.dim, marginTop: 4 }}>Change it on the main screen (home team).</div>
         </div>
@@ -169,7 +169,7 @@ export function Versus({ myTeam, weather, onBack }) {
             </div>
             {role === "host" && peerTeam && (
               <>
-                <div style={{ fontWeight: 800, marginTop: 6 }}>vs {peerTeam.name} <span style={{ color: C.dim, fontWeight: 400, fontSize: 12 }}>· {teamBST(peerTeam.ids).toLocaleString()}</span></div>
+                <div style={{ fontWeight: 800, marginTop: 6 }}>vs {peerTeam.name} <span style={{ color: C.dim, fontWeight: 400, fontSize: 12 }}>· salary {teamCost(peerTeam.ids).toLocaleString()}</span></div>
                 <div style={{ display: "flex", gap: 2, justifyContent: "center", margin: "6px 0", flexWrap: "wrap" }}>{peerTeam.ids.map((id, i) => <Art key={i} id={id} size={30} />)}</div>
                 <button onClick={hostStart} style={{ ...btn(C.accent, "#111"), width: "100%", marginTop: 8 }}>Kick off</button>
               </>

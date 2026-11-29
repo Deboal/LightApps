@@ -17,16 +17,19 @@
 // a Water tackler on a Fire runner hits "super effectively".
 //
 // A roster is 7–10 Pokémon. Seven are on the field each snap; tired ones rotate
-// to the bench and rest. A team may spend at most CAP base-stat points in all.
+// to the bench and rest. A capped team may spend at most CAP in salary: each
+// Pokémon's price is what its ratings are worth on the field (learned from
+// simulated games), and a bench player costs half.
 
 import { DEX, CHART } from "./dex.js";
 import { moveFor, fits, LEVITATES } from "./moves.js";
+import { VALUE, PRICE } from "./rolevalue.js";
 
 export const BY_ID = new Map(DEX.map((p) => [p.id, p]));
 export const W = 53.33;
 export const MID = W / 2;
 export const QLEN = 360; // seconds per quarter
-export const CAP = 3500; // base-stat points a capped roster may spend
+export const CAP = 3500; // salary a capped roster may spend
 export const ROSTER_MIN = 7, ROSTER_MAX = 10;
 const MAX_PLAY = 14;
 const BODY = 0.9; // yards between two players' centres at the closest; tackle reach is 1.05
@@ -55,7 +58,9 @@ export function rng(seed) {
 
 export const bst = (p) => p.hp + p.atk + p.def + p.spa + p.spd + p.spe;
 export const teamBST = (ids) => ids.reduce((s, id) => s + bst(BY_ID.get(id)), 0);
-export const massF = (p) => clamp(1 + 0.12 * Math.log2(p.w / 60), 0.6, 1.35);
+// Weight scales every collision, but within ×0.7–1.25: wider, and a line of
+// Snorlax, Golem and Rhydon won nearly every snap on both sides of the ball.
+export const massF = (p) => clamp(1 + 0.1 * Math.log2(p.w / 60), 0.7, 1.25);
 export const ratings = (p) => ({
   SPD: p.spe, PWR: p.atk, TGH: Math.round((p.def + p.hp) / 2), ARM: p.spa, AWR: p.spd, STA: p.hp,
 });
@@ -70,10 +75,10 @@ export function typeEff(att, def) {
   }
   return best;
 }
-// Softened so a 2× matchup is a real edge (×1.41), not an automatic win: it
-// stacks with weight and stats in every collision, and at full strength Rock
-// beat Fire 40 games out of 40.
-const effMult = (e) => Math.pow(Math.max(e, 0.33), 0.5);
+// Softened so a 2× matchup is a real edge (×1.32), not an automatic win: it
+// stacks with weight and stats in every collision. At full strength Rock beat
+// Fire 40 games out of 40; at ×1.41 Electric still beat all-Water teams 25–5.
+const effMult = (e) => Math.pow(Math.max(e, 0.33), 0.4);
 
 export const WEATHER = {
   clear: { name: "Clear", note: "No effects." },
@@ -94,9 +99,10 @@ function effStats(p, weather, sta) {
   const fs = 0.85 + 0.15 * sta, fp = 0.72 + 0.28 * sta;
   return {
     spe, awr,
-    // 15 Speed → 6 yd/s, 150 → 10 yd/s: about the gap between a lineman and a
-    // track-star receiver, so speed decides footraces without deciding games.
-    vmax: (5.6 + spe * 0.03) * fs,
+    // 15 Speed → 6.9 yd/s, 150 → 9.6 yd/s. Wider than this and speed decided
+    // games, not footraces: at 6–10 yd/s nobody could catch Aerodactyl (Speed
+    // 130), who ran for 300 yards a game and made Seven Stars unbeatable.
+    vmax: (6.6 + spe * 0.02) * fs,
     acc: (6 + spe * 0.04) * fs,
     pwr: p.atk * pow * fp,
     tgh: ((def + p.hp) / 2) * pow * fp,
@@ -133,6 +139,15 @@ export const ROLE_NAME = {
   DL: "D-line", LB: "Linebacker", CB: "Cornerback", S: "Safety",
 };
 export const fitFor = (role, p) => FIT[role](ratings(p), p);
+
+// ---- salary
+// Base-stat total was the first price and the wrong one: weight and type multiply
+// every collision and neither is in it, so seven heavy Rock/Ground linemen under
+// the cap beat the legendaries 97% of the time. A Pokémon's price now follows the
+// points it adds to a game when it is on the field, measured over thousands of
+// simulated games (tools/gen-pokebowl-prices.mjs, "adjusted plus-minus").
+export const price = (p) => PRICE[p.id];
+export const value = (p) => VALUE[p.id];
 
 /** Hungarian assignment: rows (slots) to distinct columns (players), maximising the sum. */
 function assign(val) {
@@ -171,8 +186,17 @@ export function makeTeam(name, ids, color) {
   const offR = {}, defR = {};
   off.forEach((ri, s) => (offR[ri] = OFF_ROLES[s]));
   def.forEach((ri, s) => (defR[ri] = DEF_ROLES[s]));
-  return { name, color, ids, pks, off, def, K, offR, defR, bst: teamBST(ids) };
+  const t = { name, color, ids, pks, off, def, K, offR, defR, bst: teamBST(ids) };
+  t.cost = rosterCost(t);
+  return t;
 }
+
+/** Salary: starters (on the field on either side) full price, the bench half. */
+function rosterCost(t) {
+  const starts = new Set([...t.off, ...t.def]);
+  return t.pks.reduce((s, p, i) => s + (starts.has(i) ? price(p) : Math.round(price(p) / 2)), 0);
+}
+export const teamCost = (ids) => (ids.length >= 7 ? makeTeam("", ids).cost : ids.reduce((s, id) => s + price(BY_ID.get(id)), 0));
 
 /**
  * Who is on the field this snap. Starters keep their spots; a tired one is
@@ -355,8 +379,8 @@ export class Play {
     for (const ri of recv) {
       if (ri === retRi) continue;
       const depth = call === "punt" ? 1 + (i % 2) * 14 : call === "onside" ? 12 : 28;
-      // four block; the rest trail the returner (six blockers in open field made every return a lane)
-      this.agent(d, ri, i < 4 ? "BLK" : "TRAIL", this.fx(depth), MID + (i - 2.5) * 6);
+      // three block; the rest trail the returner (six blockers in open field made every return a lane)
+      this.agent(d, ri, i < 3 ? "BLK" : "TRAIL", this.fx(depth), MID + (i - 2.5) * 6);
       i++;
     }
     this.offs = this.agents.filter((a) => a.tm === o);
@@ -573,6 +597,12 @@ export class Play {
       return;
     }
     if (behind(b.x1)) return this.finish({ kind: "touchback", x: b.x1 });
+    // a punt returner with coverage in his face waves for a fair catch
+    if (this.offCall === "punt") {
+      let near = Infinity;
+      for (const a of this.offs) near = Math.min(near, hyp(a.x - b.x1, a.y - b.y1));
+      if (near < 5) { rt.x = b.x1; rt.y = b.y1; return this.finish({ kind: "fair", x: b.x1 }); }
+    }
     // the returner catches it where it comes down
     rt.x = b.x1; rt.y = b.y1;
     this.phase = "run"; this.runT0 = this.t;
@@ -840,8 +870,10 @@ export class Play {
       const line = b.role === "OL" && this.t < 2.5;
       // and a return team's block in open field barely holds at all
       const shed = line ? (this.pass ? 0.85 : 0.55) : this.ret ? 1.2 : 0.8;
-      if (r() < dt * shed * ratio * ratio) { release(b, 0.45); if (this.phase === "drop") d.beat = this.t + 1.2; continue; }
-      if (r() < dt * 0.05 / (ratio * ratio)) { release(d, 0.9); continue; }
+      // ratio^1.4, not ratio²: a squared edge made a stronger line win almost every snap
+      const edge = Math.pow(ratio, 1.4);
+      if (r() < dt * shed * edge) { release(b, 0.45); if (this.phase === "drop") d.beat = this.t + 1.2; continue; }
+      if (r() < dt * 0.05 / edge) { release(d, 0.9); continue; }
       if (c !== this.qb && (b.engT > 1.6 || !line) && r() < dt * (this.ret ? 1.1 : 0.7)) release(b, 0.2);
     }
   }
@@ -868,7 +900,7 @@ export class Play {
       if (d.heavy === "low") hit = clamp(0.8 + 0.25 * Math.log2(c.p.w / 10), 0.8, 2.2); // Low Kick: the heavier they are
       else if (d.heavy) hit = d.heavy;
       const tp = tackPow(d) * effMult(e1) * hit, bp = breakPow(c) * (1 + 0.12 * clamp(hyp(c.vx, c.vy) / c.e.vmax, 0, 1));
-      const p = sig(2.2 * Math.log(tp / bp) + 1.2);
+      const p = sig(1.8 * Math.log(tp / bp) + 1.2);
       if (r() < p) {
         const note = effNote(e1, c.p.name);
         if (note) this.notes.push(note);
@@ -1218,6 +1250,11 @@ export class Game {
       const ours = !res.lost;
       this.say(withNotes(`ONSIDE KICK! ${res.rec.p.name} recovers for ${this.teams[ours ? o : d].name}!`), true, ours ? o : d);
       this.newSeries(ours ? o : d, res.x);
+      return this.checkClock();
+    }
+    if (res.kind === "fair") {
+      this.say(`${what} — fair catch by ${rt.p.name} at the ${Math.round(d === 0 ? res.x : 100 - res.x)}.`, false, d);
+      this.newSeries(d, res.x);
       return this.checkClock();
     }
     if (res.kind === "touchback") {

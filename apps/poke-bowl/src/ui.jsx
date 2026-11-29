@@ -1,6 +1,6 @@
 // Shared pieces: palette, artwork, small controls, presets, storage.
 import React, { useState } from "react";
-import { BY_ID, ratings, bst, CAP } from "./engine.js";
+import { BY_ID, ratings, bst, CAP, teamCost } from "./engine.js";
 import { ART, TYPE_C } from "./render.js";
 import { moveFor } from "./moves.js";
 
@@ -24,9 +24,9 @@ export const PRESETS = [
   { name: "Lavender Haunt", ids: [94, 93, 92, 42, 105, 36, 39] },
   { name: "Kanto Brawlers", ids: [68, 106, 107, 57, 62, 128, 115] },
   { name: "Route 1 Rookies", ids: [16, 19, 10, 13, 129, 21, 27] },
-  // drafted to the 3,500 cap by the same search the computer teams use (season.js)
-  { name: "Capped: Seven Stars", ids: [112, 142, 143, 76, 122, 65, 101] },
-  { name: "Capped: Deep Bench", ids: [95, 27, 50, 63, 23, 111, 86, 20, 85, 75] },
+  // drafted to the 3,500 salary cap by the same search the computer teams use (season.js)
+  { name: "Capped: Heavy Line", ids: [87, 101, 106, 76, 130, 143, 45, 112, 65] },
+  { name: "Capped: Deep Bench", ids: [106, 94, 73, 130, 149, 3, 46, 54, 112, 76] },
 ];
 
 export const OFF_CALLS = [
@@ -92,12 +92,12 @@ export function Bar({ label, v, max = 130, color }) {
 
 /** How much of the cap a roster spends. */
 export function CapMeter({ ids, capped }) {
-  const total = ids.reduce((s, id) => s + bst(BY_ID.get(id)), 0);
+  const total = teamCost(ids);
   const over = capped && total > CAP;
   return (
     <div style={{ fontSize: 12, color: over ? C.bad : C.dim }}>
       <div style={{ display: "flex", justifyContent: "space-between" }}>
-        <span>Base-stat total {total.toLocaleString()}{capped ? ` / ${CAP.toLocaleString()} cap` : ""}</span>
+        <span>Salary {total.toLocaleString()}{capped ? ` / ${CAP.toLocaleString()} cap` : ""}{ids.length > 7 ? " · bench at half" : ""}</span>
         {over && <b>{(total - CAP).toLocaleString()} over</b>}
       </div>
       {capped && (

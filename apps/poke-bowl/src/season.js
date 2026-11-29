@@ -4,7 +4,7 @@
 // reward for developing players rather than signing them.
 
 import { DEX } from "./dex.js";
-import { BY_ID, Game, makeTeam, bst, CAP, rng, pickWeather, blankStat, fitFor, OFF_ROLES, DEF_ROLES } from "./engine.js";
+import { BY_ID, Game, makeTeam, bst, price, value as pval, teamCost, CAP, rng, pickWeather, blankStat, fitFor, OFF_ROLES, DEF_ROLES } from "./engine.js";
 
 const THEMES = [
   { name: "Cinnabar Blaze", types: ["fire"] },
@@ -20,14 +20,22 @@ const THEMES = [
   { name: "Viridian Wings", types: ["flying"] },
 ];
 
-/** A team's worth: the best fit at every position on both sides, plus a little for depth. */
+/**
+ * A team's worth, to the drafter: every position filled well (the same ratings
+ * that pick lineups, weighted by how much each position matters) plus the points
+ * its starters were measured to add. Measured value alone is noisy for any one
+ * Pokémon and blind to structure, and drafted rosters of Kakuna and Metapod with
+ * no quarterback; ratings alone missed what makes a star.
+ */
 function value(ids) {
-  const t = makeTeam("", ids);
-  let v = 0;
-  t.off.forEach((ri, s) => (v += fitFor(OFF_ROLES[s], t.pks[ri]) * (s === 0 ? 1.6 : 1)));
-  t.def.forEach((ri, s) => (v += fitFor(DEF_ROLES[s], t.pks[ri])));
-  return v + (ids.length - 7) * 25;
+  const t = makeTeam("", ids), starts = new Set([...t.off, ...t.def]);
+  let fit = 0;
+  t.off.forEach((ri, s) => (fit += fitFor(OFF_ROLES[s], t.pks[ri]) * ROLE_W[OFF_ROLES[s]]));
+  t.def.forEach((ri, s) => (fit += fitFor(DEF_ROLES[s], t.pks[ri]) * ROLE_W[DEF_ROLES[s]]));
+  const measured = t.pks.reduce((s, p, i) => s + pval(p) * (starts.has(i) ? 1 : 0.25), 0);
+  return fit + measured * 12 + (ids.length - 7) * 20;
 }
+const ROLE_W = { QB: 1.6, RB: 1.2, WR: 1.1, OL: 1, DL: 1.1, LB: 1, CB: 1.05, S: 1 };
 
 /**
  * Build a roster under the cap by local search: start random, try swaps, keep
@@ -38,11 +46,11 @@ export function autoDraft({ types = [], size = 8, cap = CAP, seed = 1, iters = 2
   const r = rng(seed);
   const pool = DEX.filter((p) => ![144, 145, 146, 150, 151].includes(p.id)); // no legendaries on a computer roster
   const themed = (p) => p.types.some((t) => types.includes(t));
-  const score = (ids) => value(ids) + ids.filter((id) => themed(BY_ID.get(id))).length * 8;
-  const total = (ids) => ids.reduce((s, id) => s + bst(BY_ID.get(id)), 0);
+  const score = (ids) => value(ids) + ids.filter((id) => themed(BY_ID.get(id))).length * 15;
+  const total = (ids) => teamCost(ids);
   // a cheap, legal start
   let ids = [];
-  const cheap = pool.slice().sort((a, b) => bst(a) - bst(b));
+  const cheap = pool.slice().sort((a, b) => price(a) - price(b));
   while (ids.length < size) {
     const p = cheap[Math.floor(r() * 60)];
     if (!ids.includes(p.id)) ids.push(p.id);
