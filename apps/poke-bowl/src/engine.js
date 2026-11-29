@@ -23,6 +23,7 @@ export const W = 53.33;
 export const MID = W / 2;
 export const QLEN = 360; // seconds per quarter
 const MAX_PLAY = 14;
+const BODY = 0.9; // yards between two players' centres at the closest; tackle reach is 1.05
 
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const hyp = Math.hypot;
@@ -241,6 +242,7 @@ export class Play {
       if (role === "S") this.s = add(d, ri, role, Math.min(prevent ? 20 : 13, this.goalDist() + 6), MID);
     });
     this.ol = this.agents.filter((a) => a.role === "OL");
+    this.center = this.ol[1]; // snaps the ball
     this.dl = this.agents.filter((a) => a.role === "DL");
     this.ol.forEach((a, i) => (a.assign = this.dl[i]));
     this.offs = this.agents.filter((a) => a.tm === o);
@@ -321,6 +323,9 @@ export class Play {
       this.ball.t += dt;
       if (this.ball.t >= this.ball.T) this.arrive();
       if (this.done) return;
+    } else if (this.phase === "loose") {
+      this.ball.t += dt;
+      if (this.ball.t >= this.ball.T) return this.recover();
     }
 
     // ----- targets
@@ -345,6 +350,7 @@ export class Play {
       a.dist += hyp(a.vx, a.vy) * dt;
       a.slow = 1;
     }
+    this.separate();
     this.engage(dt);
     this.contacts();
     if (this.done) return;
@@ -354,6 +360,7 @@ export class Play {
 
   // ----- what each player is trying to reach this tick
   think(a, c) {
+    if (this.phase === "loose") { a.tx = this.ball.x1; a.ty = this.ball.y1; return; }
     const live = this.phase === "run";
     const off = a.tm === this.o;
     if (a === c && (live || this.phase === "handoff" && a !== this.qb)) return this.runLane(a);
@@ -620,6 +627,7 @@ export class Play {
     this.tick = (this.tick || 0) + 1;
     const r = this.r;
     for (const a of this.agents) {
+      if (this.phase === "loose") break;
       if (a.eng || a.stun > 0 || !a.want || a.want.eng || a.want.stun > 0 || a.want === this.carrier) continue;
       if (hyp(a.x - a.want.x, a.y - a.want.y) < 1.15) {
         a.eng = a.want; a.want.eng = a;
@@ -639,8 +647,8 @@ export class Play {
       b.x = d.x + ux * 0.9; b.y = d.y + uy * 0.9;
       b.vx = d.vx = ux * sp; b.vy = d.vy = uy * sp;
       const release = (stunned, t) => { b.eng = d.eng = null; b.want = null; stunned.stun = t; this.engs.splice(i, 1); };
-      // ghosts slip blocks from types that cannot touch them
-      if (eb === 0 && r() < dt * 3) { release(b, 0.5); if (!this.ghostNote) { this.ghostNote = 1; this.notes.push(`${d.p.name} phases through ${b.p.name}'s block!`); } continue; }
+      // a blocker whose type cannot touch the rusher (Normal on Ghost, Electric on Ground) can't hold it
+      if (eb === 0 && r() < dt * 3) { release(b, 0.5); if (!this.immuneNote) { this.immuneNote = 1; this.notes.push(`${d.p.name} slips ${b.p.name}'s block — it doesn't affect ${d.p.name}!`); } continue; }
       // a line block at the snap holds longer than a block in space
       const line = b.role === "OL" && this.t < 2.5;
       if (r() < dt * (line ? 0.5 : 0.8) * ratio * ratio) { release(b, 0.45); continue; }
@@ -652,7 +660,7 @@ export class Play {
   // ----- tackles
   contacts() {
     const c = this.carrier, r = this.r, g = this.g;
-    if (this.phase === "air") return;
+    if (this.phase === "air" || this.phase === "loose") return;
     for (const d of this.oppsOf(c)) {
       if (d.stun > 0) continue;
       const dist = hyp(d.x - c.x, d.y - c.y);
@@ -670,9 +678,8 @@ export class Play {
         let fp = 0.011 * (g.weather === "rain" ? 2 : 1) * (e1 >= 2 ? 1.8 : 1) * clamp(tp / bp, 0.5, 2);
         if (c.tm !== this.o) fp = 0;
         if (r() < fp) {
-          const lost = r() < 0.55;
           g.stat(d.tm, d.ri).ff++;
-          return this.finish({ kind: "fumble", x: c.x, y: c.y, by: d, lost });
+          return this.loose(c, d);
         }
         return this.finish({ kind: "tackle", x: c.x + this.goalDirOf(c) * 0.4, y: c.y, by: d });
       }
@@ -681,6 +688,49 @@ export class Play {
       const note = e1 <= 0.5 ? effNote(e1, c.p.name) : null;
       this.notes.push(`${c.p.name} breaks ${d.p.name}'s tackle!${note ? " " + note : ""}`);
     }
+  }
+
+  // Every body is the same size: height is drawn, not simulated. Without this
+  // a runner could slide straight through anyone who failed a tackle roll.
+  separate() {
+    const A = this.agents, R = BODY;
+    for (let i = 0; i < A.length; i++) {
+      for (let j = i + 1; j < A.length; j++) {
+        const a = A[i], b = A[j];
+        if (a.eng === b) continue;
+        const dx = b.x - a.x, dy = b.y - a.y, d = hyp(dx, dy);
+        if (d >= R) continue;
+        // a block anchors both players in it; the free one gives way
+        const fa = a.eng ? 0 : 1, fb = b.eng ? 0 : 1, tot = fa + fb;
+        if (!tot) continue;
+        const ux = d ? dx / d : 1, uy = d ? dy / d : 0, o = R - d;
+        a.x -= (ux * o * fa) / tot; a.y -= (uy * o * fa) / tot;
+        b.x += (ux * o * fb) / tot; b.y += (uy * o * fb) / tot;
+      }
+    }
+  }
+
+  // The ball squirts out and bounces; whoever reaches it first has it.
+  loose(c, by) {
+    const r = this.r, ang = r() * Math.PI * 2, dist = 2 + r() * 4;
+    this.fumble = { carrier: c, by };
+    this.ball = { x0: c.x, y0: c.y, x1: c.x + Math.cos(ang) * dist, y1: clamp(c.y + Math.sin(ang) * dist, 0.5, W - 0.5), T: 0.9, t: 0, h: 1.2, bounce: true };
+    this.phase = "loose";
+    for (const [b, d] of this.engs) { b.eng = d.eng = null; }
+    this.engs = [];
+    for (const a of this.agents) a.want = null; // nobody is blocking any more
+    c.stun = 0.5;
+  }
+
+  recover() {
+    const b = this.ball;
+    let best = null, bd = Infinity;
+    for (const a of this.agents) {
+      const d = hyp(a.x - b.x1, a.y - b.y1) + (a.stun > 0 ? 2 : 0);
+      if (d < bd) { bd = d; best = a; }
+    }
+    this.carrier = this.fumble.carrier;
+    this.finish({ kind: "fumble", x: b.x1, y: b.y1, by: this.fumble.by, lost: best.tm !== this.o, rec: best });
   }
 
   bounds() {
@@ -900,7 +950,7 @@ export class Game {
         this.say(`Free kick after the safety.`, false, d);
         return this.checkClock();
       } else if (res.kind === "fumble") {
-        text += ` FUMBLE! ${res.lost ? `${this.teams[d].name} recovers!` : `${name(c)} falls on it.`}`; big = true;
+        text += ` FUMBLE! ${res.lost ? `${name(res.rec)} recovers for ${this.teams[d].name}!` : `${res.rec === c ? name(c) : name(res.rec)} falls on it.`}`; big = true;
         if (res.lost) { nextPoss = d; nextX = spot; changed = true; }
       }
       if (!scored && !changed) {

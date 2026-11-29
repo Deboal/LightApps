@@ -242,7 +242,8 @@ function Rules() {
       {row("AWR", "Sp. Def → coverage, catching, how fast a defender reads the play and how good its pursuit angle is.")}
       {row("STA", "HP → stamina. Everyone plays both ways; tired players lose speed and power.")}
       {row("Weight", "Scales every collision. Snorlax (460 kg) moves people; Gastly (0.1 kg) does not.")}
-      {row("Types", "Every tackle uses the tackler's best type against the ball carrier's. A Normal-type can't touch a Ghost, so Gengar phases through its blocks.")}
+      {row("Types", "Every tackle uses the tackler's best type against the ball carrier's. A blocker whose type can't touch the rusher's (Normal on Ghost, Electric on Ground) can't hold it: Gengar slips through Snorlax.")}
+      {row("Size", "Drawn from canon height (Onix is huge, Diglett tiny) but every body takes the same space on the field: height is a look, not a stat.")}
       {row("Flying", "Flying-types win contested catches more often.")}
       {row("Positions", "Picked automatically: each Pokémon gets the offensive and defensive spot that gives the best total fit.")}
     </div>
@@ -371,6 +372,7 @@ function Picker({ team, side, onDone, onCancel }) {
 // ---------------------------------------------------------------------------
 // Game
 // ---------------------------------------------------------------------------
+const clampN = (v, a, b) => (v < a ? a : v > b ? b : v);
 const fmtClock = (s) => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.max(0, Math.round(s)) % 60).padStart(2, "0")}`;
 const ord = (n) => ["", "1st", "2nd", "3rd", "4th"][n] || `${n}th`;
 function spotText(g) {
@@ -412,7 +414,7 @@ function GameScreen({ game: g, mode, onExit, onRematch }) {
       if (g.phase === "play") {
         acc += real * sp;
         while (acc >= 1 / 30 && g.phase === "play") { g.step(1 / 30); acc -= 1 / 30; }
-        if (g.phase !== "play") { s.pause = 1.5; s.lastPlay = g.play; s.banner = bannerFor(g, s.logMark || 0); acc = 0; setTick((t) => t + 1); }
+        if (g.phase !== "play") { s.pause = 1.5; s.lastPlay = g.play; s.banner = bannerFor(g, s.logMark || 0, s); acc = 0; setTick((t) => t + 1); }
       } else if (g.phase === "snap") {
         s.pause -= real * Math.min(sp, 3);
         if (s.pause <= 0 && !waitRef.current) {
@@ -545,14 +547,15 @@ const Score = ({ name, pts, color, has, right }) => (
   </div>
 );
 
-function bannerFor(g, from) {
+function bannerFor(g, from, s) {
   const all = g.log.slice(from).map((l) => l.text).join(" ");
   if (!all) return null;
   const pick = (re, text, color) => (re.test(all) ? { text, color } : null);
   return pick(/TOUCHDOWN|PICK SIX/, "TOUCHDOWN!", C.accent) || pick(/INTERCEPTED/, "INTERCEPTED!", C.bad) || pick(/FUMBLE/, "FUMBLE!", C.bad) ||
     pick(/SACK/, "SACK!", C.bad) || pick(/SAFETY/, "SAFETY!", C.bad) || pick(/field goal is GOOD/, "IT'S GOOD!", C.good) ||
-    pick(/phases through/, "👻 PHASED!", "#b89cff") ||
-    pick(/super effective/, "It's super effective!", "#ffb347") || pick(/doesn't affect/, "It doesn't affect…", "#b89cff") ||
+    // the block immunity can fire every snap in some matchups: say it once a game
+    (!s.immuneShown && /slips .* block/.test(all) ? ((s.immuneShown = true), { text: "It doesn't affect…", color: "#b89cff" }) : null) ||
+    pick(/super effective/, "It's super effective!", "#ffb347") || pick(/It doesn't affect/, "It doesn't affect…", "#b89cff") ||
     pick(/First down/, "FIRST DOWN", "#fff") || pick(/Turnover on downs/, "TURNOVER ON DOWNS", C.bad) || null;
 }
 
@@ -633,15 +636,20 @@ function draw(cv, g, s, dt) {
   }
   if (!P && g.play) P = g.play;
 
-  const s_ = cw / (W + 8); // px per yard
-  const focus = P ? (P.ball && P.phase !== "run" && (P.phase === "air" || P.kick) ? ballPos(P).x : P.carrier ? P.carrier.x : P.los) : g.ballX;
+  // Zoomed in to about 36 of the field's 53 yards across, following the ball
+  // sideways too: at full width a Pikachu drawn to scale next to Onix was a few pixels.
+  const VW = 36, s_ = cw / VW; // px per yard
+  let fx, fy;
+  if (P && P.ball && (P.phase === "air" || P.phase === "loose" || P.kick)) { const b = ballPos(P); fx = b.x; fy = b.y; }
+  else if (P && P.carrier && P !== s.preview) { fx = P.carrier.x; fy = P.carrier.y; }
+  else { fx = P ? P.los : g.ballX; fy = MID; }
   // look a little ahead of the ball, in the direction the offense is going
-  const ahead = P ? P.dir * 6 : 0;
-  const target = focus + ahead;
-  if (s.cam == null) s.cam = target;
-  s.cam += (target - s.cam) * Math.min(1, dt * 4);
-  const cam = s.cam;
-  const X = (y) => (y + 4) * s_; // field y (sideline) → screen x
+  const tx = fx + (P ? P.dir * 6 : 0), ty = clampN(fy, VW / 2 - 3, W + 3 - VW / 2);
+  if (s.cam == null) { s.cam = tx; s.camY = ty; }
+  s.cam += (tx - s.cam) * Math.min(1, dt * 4);
+  s.camY += (ty - s.camY) * Math.min(1, dt * 3);
+  const cam = s.cam, camY = s.camY;
+  const X = (y) => cw / 2 + (y - camY) * s_; // field y (sideline) → screen x
   const Y = (x) => ch / 2 - (x - cam) * s_; // field x (length) → screen y
 
   // grass
@@ -653,7 +661,12 @@ function draw(cv, g, s, dt) {
   const ez = (x0, x1, color, name) => {
     ctx.fillStyle = color + "cc"; ctx.fillRect(X(0), Y(x1), W * s_, (x1 - x0) * s_);
     ctx.save(); ctx.fillStyle = "#fff"; ctx.font = `900 ${Math.round(s_ * 4)}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.globalAlpha = 0.85; ctx.fillText(name.toUpperCase().slice(0, 18), X(MID), Y((x0 + x1) / 2)); ctx.restore();
+    // fit the name to the screen, not the (wider than the screen) field
+    const label = name.toUpperCase().slice(0, 18);
+    let fs = Math.round(s_ * 4); ctx.font = `900 ${fs}px system-ui`;
+    const tw = ctx.measureText(label).width, maxW = cw * 0.86;
+    if (tw > maxW) { fs = Math.floor(fs * maxW / tw); ctx.font = `900 ${fs}px system-ui`; }
+    ctx.globalAlpha = 0.85; ctx.fillText(label, cw / 2, Y((x0 + x1) / 2)); ctx.restore();
   };
   ez(100, 110, C.away, g.teams[1].name); // home attacks up into the away end zone... label whose end it is
   ez(-10, 0, C.home, g.teams[0].name);
@@ -681,46 +694,40 @@ function draw(cv, g, s, dt) {
     }
   }
 
-  // players
+  // players: drawn far-to-near so a big Pokémon in front covers a small one behind,
+  // each standing on its spot (feet at the point the engine moves) and sized by canon height
   if (P) {
-    const r = s_ * 1.85;
-    const ag = P.agents.slice().sort((a, b) => Y(b.x) - Y(a.x));
-    for (const a of ag) {
+    const ag = P.agents.slice().sort((a, b) => Y(b.x) - Y(a.x) < 0 ? 1 : -1);
+    for (const a of ag.sort((u, v) => Y(u.x) - Y(v.x))) {
       const px = X(a.y), py = Y(a.x);
+      const S = drawSize(a.p) * s_;
       const col = a.tm === 0 ? C.home : C.away;
-      ctx.fillStyle = "#0004"; ctx.beginPath(); ctx.ellipse(px, py + r * 0.55, r * 0.9, r * 0.35, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = col; ctx.lineWidth = a === P.carrier && !P.kick ? 3 : 2;
-      ctx.beginPath(); ctx.ellipse(px, py + r * 0.55, r * 0.85, r * 0.32, 0, 0, Math.PI * 2); ctx.stroke();
-      if (a === P.carrier && !P.kick && P.phase !== "air") {
-        ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(px, py + r * 0.55, r * 1.15, r * 0.45, 0, 0, Math.PI * 2); ctx.stroke();
-      }
+      const rr = Math.max(S * 0.3, s_ * 0.85); // footprint ring
+      const has = a === P.carrier && !P.kick && P.phase !== "air" && P.phase !== "loose";
+      ctx.fillStyle = "#0005"; ctx.beginPath(); ctx.ellipse(px, py, rr * 1.1, rr * 0.42, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = col; ctx.lineWidth = has ? 3 : 2;
+      ctx.beginPath(); ctx.ellipse(px, py, rr, rr * 0.38, 0, 0, Math.PI * 2); ctx.stroke();
       const im = sprite(a.p.id);
       ctx.globalAlpha = a.stun > 0 ? 0.6 : 1;
       if (im) {
         const flip = a.vy < -0.3; // face where it is going
-        ctx.save(); ctx.translate(px, py - r * 0.3); if (flip) ctx.scale(-1, 1);
-        ctx.drawImage(im, -r * 1.1, -r * 1.1, r * 2.2, r * 2.2); ctx.restore();
+        ctx.save(); ctx.translate(px, py); if (flip) ctx.scale(-1, 1);
+        ctx.drawImage(im, -S / 2, -S * 0.95, S, S); ctx.restore();
       } else {
-        ctx.fillStyle = TYPE_C[a.p.types[0]]; ctx.beginPath(); ctx.arc(px, py - r * 0.2, r * 0.8, 0, Math.PI * 2); ctx.fill();
+        const R = S * 0.42;
+        ctx.fillStyle = TYPE_C[a.p.types[0]]; ctx.beginPath(); ctx.arc(px, py - R, R, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke();
-        ctx.fillStyle = "#111"; ctx.font = `800 ${Math.round(r * 0.6)}px system-ui`; ctx.fillText(a.p.name.slice(0, 3), px, py - r * 0.2);
+        ctx.fillStyle = "#111"; ctx.font = `800 ${Math.max(8, Math.round(R * 0.7))}px system-ui`; ctx.fillText(a.p.name.slice(0, 3), px, py - R);
       }
       ctx.globalAlpha = 1;
-      if (a.eng && a.tm === P.o) { ctx.fillStyle = "#fff8"; ctx.beginPath(); ctx.arc((px + X(a.eng.y)) / 2, (py + Y(a.eng.x)) / 2, 2, 0, 7); ctx.fill(); }
-      if (a === P.carrier || a.role === "QB" && P === s.preview) {
+      a._top = py - S * 0.95; a._S = S;
+      if (has || (a.role === "QB" && P === s.preview)) {
         ctx.font = `700 ${Math.max(10, Math.round(s_ * 1.5))}px system-ui`; ctx.fillStyle = "#000a";
         const label = a.p.name; const tw = ctx.measureText(label).width + 8;
-        ctx.fillRect(px - tw / 2, py + r * 0.9, tw, s_ * 1.9); ctx.fillStyle = "#fff"; ctx.fillText(label, px, py + r * 0.9 + s_ * 0.95);
+        ctx.fillRect(px - tw / 2, py + rr * 0.5, tw, s_ * 1.9); ctx.fillStyle = "#fff"; ctx.fillText(label, px, py + rr * 0.5 + s_ * 0.95);
       }
     }
-    // ball
-    if (P.ball && (P.phase === "air" || P.kick) && g.phase === "play") {
-      const b = ballPos(P);
-      ctx.fillStyle = "#0005"; ctx.beginPath(); ctx.ellipse(X(b.y), Y(b.x), s_ * 0.5, s_ * 0.25, 0, 0, 7); ctx.fill();
-      const lift = b.h * s_ * 0.6;
-      ctx.fillStyle = "#8b4513"; ctx.beginPath(); ctx.ellipse(X(b.y), Y(b.x) - lift, s_ * 0.55, s_ * 0.38, 0.6, 0, 7); ctx.fill();
-      ctx.strokeStyle = "#fff"; ctx.lineWidth = 1; ctx.stroke();
-    }
+    drawBall(ctx, P, g, s, X, Y, s_, dt);
   }
 
   drawWeather(ctx, g.weather, cw, ch, s, dt);
@@ -729,7 +736,10 @@ function draw(cv, g, s, dt) {
   if (s.banner && s.pause > 0 && g.phase !== "play") {
     const a = Math.min(1, s.pause * 2);
     ctx.save(); ctx.globalAlpha = a;
-    ctx.font = `900 ${Math.round(Math.min(cw / 9, 44))}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    let fs = Math.round(Math.min(cw / 9, 44));
+    ctx.font = `900 ${fs}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const tw = ctx.measureText(s.banner.text).width;
+    if (tw > cw * 0.92) { fs = Math.floor(fs * cw * 0.92 / tw); ctx.font = `900 ${fs}px system-ui`; }
     ctx.lineWidth = 6; ctx.strokeStyle = "#000"; ctx.strokeText(s.banner.text, cw / 2, ch * 0.3);
     ctx.fillStyle = s.banner.color; ctx.fillText(s.banner.text, cw / 2, ch * 0.3);
     ctx.restore();
@@ -738,7 +748,59 @@ function draw(cv, g, s, dt) {
 
 function ballPos(P) {
   const b = P.ball, k = Math.min(1, b.t / b.T);
-  return { x: b.x0 + (b.x1 - b.x0) * k, y: b.y0 + (b.y1 - b.y0) * k, h: 4 * b.h * k * (1 - k) };
+  // a fumble skips along the ground in shrinking hops; a pass or kick is one arc
+  const h = b.bounce ? b.h * Math.abs(Math.sin(k * Math.PI * 3)) * (1 - k) : 4 * b.h * k * (1 - k);
+  return { x: b.x0 + (b.x1 - b.x0) * k, y: b.y0 + (b.y1 - b.y0) * k, h };
+}
+
+// Canon height decides how big a Pokémon is drawn, and nothing else. Heights run
+// 0.2 m (Diglett) to 8.8 m (Onix), a 44× spread; drawn literally Diglett would be a
+// pixel. h^0.45 keeps the order and squeezes the spread to about 5×.
+const SIZE_CACHE = new Map();
+function drawSize(p) {
+  let v = SIZE_CACHE.get(p.id);
+  if (v === undefined) { v = Math.max(2, 2.8 * Math.pow(p.h || 1, 0.45)); SIZE_CACHE.set(p.id, v); }
+  return v; // yards
+}
+
+// The ball is always on screen: on the ground before the snap, flying to the QB on
+// the snap, tucked under the carrier's arm, in the air on a pass or kick, bouncing
+// on a fumble. Between those it glides rather than jumps, so a handoff is visible.
+function drawBall(ctx, P, g, s, X, Y, s_, dt) {
+  let tx, ty, lift = 0, exact = false;
+  const fly = P.ball && (P.phase === "air" || P.phase === "loose" || P.kick);
+  if (fly && (g.phase === "play" || P.done)) {
+    const b = ballPos(P);
+    tx = X(b.y); ty = Y(b.x); lift = b.h * s_ * 0.6; exact = true;
+  } else if (!P.kick && P.center && (P === s.preview || P.t === 0)) {
+    tx = X(MID); ty = Y(P.los); exact = true;
+  } else if (!P.kick && P.center && P.t < 0.3 && P.carrier === P.qb) {
+    const k = P.t / 0.3, c = P.center, q = P.qb;
+    tx = X(c.y + (q.y - c.y) * k); ty = Y(c.x + (q.x - c.x) * k); lift = Math.sin(k * Math.PI) * s_ * 0.8; exact = true;
+  } else if (P.carrier) {
+    const c = P.carrier, S = drawSize(c.p) * s_;
+    const side = c.vy < -0.3 ? -1 : 1;
+    tx = X(c.y) + side * S * 0.22; ty = Y(c.x) - S * 0.38;
+  } else return;
+  if (s.ballFor !== P || exact || s.bx == null) { s.bx = tx; s.by = ty; s.ballFor = P; }
+  else { const k = Math.min(1, dt * 18); s.bx += (tx - s.bx) * k; s.by += (ty - s.by) * k; }
+  const bx = s.bx, by = s.by - lift;
+  const L = Math.max(9, s_ * 1.3), Wd = Math.max(6, s_ * 0.8);
+  if (lift > 1) { ctx.fillStyle = "#0005"; ctx.beginPath(); ctx.ellipse(s.bx, s.by, L * 0.45, Wd * 0.3, 0, 0, 7); ctx.fill(); }
+  ctx.save(); ctx.translate(bx, by); ctx.rotate(-0.5);
+  ctx.fillStyle = "#8b4513"; ctx.strokeStyle = "#3b1d08"; ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.ellipse(0, 0, L / 2, Wd / 2, 0, 0, 7); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(-L * 0.18, 0); ctx.lineTo(L * 0.18, 0); ctx.stroke();
+  for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.moveTo(i * L * 0.09, -Wd * 0.2); ctx.lineTo(i * L * 0.09, Wd * 0.2); ctx.stroke(); }
+  ctx.restore();
+  // and a marker over whoever has it, visible from anywhere on the field
+  const c = P.carrier;
+  if (c && !P.kick && P.phase !== "air" && P.phase !== "loose" && !(P === s.preview) && c._top != null) {
+    const mx = X(c.y), my = c._top - 6;
+    ctx.fillStyle = C.accent; ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(mx - 6, my - 9); ctx.lineTo(mx + 6, my - 9); ctx.lineTo(mx, my); ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
 }
 
 function drawWeather(ctx, w, cw, ch, s, dt) {
