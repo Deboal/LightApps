@@ -562,6 +562,7 @@ function sound(e, fight) {
     case "shaken": sfx.hurt(false); break;
     case "clock": sfx.count(); sfx.count(); break;
     case "overruled": sfx.block(); break;
+    case "roar": sfx.grunt(); break;
     default: break;
   }
 }

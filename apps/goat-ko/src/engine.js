@@ -69,7 +69,7 @@ export class Fight {
     this.moves = Object.fromEntries(foe.moves.map((m) => [m.id, moveOf(m)]));
     this.round = 1; this.clock = ROUND_MS; this.time = 0;
     this.phase = "intro"; this.phaseT = 0;
-    this.p = { hp: 100, gas: this.pp.gasMax, stars: 0, st: "idle", t: 0, side: 0, downs: 0, downsR: 0, gassed: false, blockHeld: false, buf: null, n: 0, done: false, gasT: 0 };
+    this.p = { hp: 100, gas: this.pp.gasMax, stars: 0, crikey: 0, st: "idle", t: 0, side: 0, downs: 0, downsR: 0, gassed: false, blockHeld: false, buf: null, n: 0, done: false, gasT: 0 };
     this.o = { hp: 100, st: "idle", t: 0, dur: 0, guard: "high", guardT: 1500, atkT: 1700, move: null, side: "C", downs: 0, downsR: 0, combo: 0, starAvail: false, chain: [], fakes: 0, buff: 1, cd: {}, last: [], flashed: false, switched: false, quick: false, landedRecent: false, fallFrom: 0 };
     this.count = null;
     this.events = [];
@@ -281,6 +281,7 @@ export class Fight {
       }
       dmg *= bonus;
       if (star && p.n >= 3 && this.me.perk.id === "electric") dmg *= 1.5;
+      if (star && this.me.perk.id === "tigerking") { dmg *= 1.35; this.emit("roar"); }
       if (star && this.me.perk.id === "flavortown") { p.hp = Math.min(100, p.hp + 10); this.emit("heal", { mine: true }); }
       this.hurtFoe(dmg);
       this.stats.pLanded++;
@@ -290,7 +291,8 @@ export class Fight {
       if (o.st === "down") return;
       if (star || res === "counter") {
         const chef = res === "counter" && this.me.perk.id === "yeschef" ? 2 : 1;
-        this.setFoe("dizzy", (star ? 500 + p.n * 220 : 600) * chef); o.combo = 0;
+        const cat = star && this.me.perk.id === "tigerking" ? 1.4 : 1;
+        this.setFoe("dizzy", (star ? 500 + p.n * 220 : 600) * chef * cat); o.combo = 0;
       }
       else if (o.st === "whiff" || o.st === "dizzy" || o.st === "gap") { /* window keeps running */ }
       else { this.setFoe("stagger", 270); }
@@ -475,6 +477,7 @@ export class Fight {
     if (res === "dodged" || res === "ducked") {
       this.stats.dodges++;
       if (p.gassed) p.gas += 2;
+      if (this.me.perk.id === "crikey" && ++p.crikey % 3 === 0) { this.gainStar(1); this.emit("crikey"); }
       this.emit("whiff", { ducked: res === "ducked" });
       if (more) this.queueChain();
       else { this.setFoe("whiff", m.whiff * this.fp.whiff * (o.move.sig ? 1.1 : 1)); o.starAvail = true; o.combo = 0; }
