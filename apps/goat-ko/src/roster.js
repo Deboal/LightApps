@@ -214,13 +214,180 @@ export const FIGHTERS = [
       { id: "stare", name: "Stare Down", kind: "taunt", side: "C", w: 0.7, pose: "stare", effect: "buff", bubble: "...", cd: 15000 },
     ],
   },
+  // ----- Prime Time: TV personalities and sport's great characters -----------
+  // Same rules as everyone else: listed height and weight, ratings from what
+  // they are known for. Each one's famous bit is a move with a real effect.
+  {
+    id: "bobross", name: "Bob Ross", short: "ROSS", nick: "The Joy of Punching", sport: "Painting (TV)", cat: "tv",
+    ht: 74, wt: 180, pow: 3, spd: 4, chin: 6, gas: 8, iq: 6,
+    look: { skin: "#f0c8a6", hair: "afro", hairC: "#7a4a26", beard: true, top: "#6d8fb8", shirt: true, trunks: "#3b4f6b", trim: "#c9d6e3", glove: "#ece6d4" },
+    star: "Titanium Hwhite", perk: { id: "accident", name: "Happy Accidents", desc: "One punch in four that would hit you turns into a happy little accident: half damage." },
+    why: "6'2\" and the gentlest man who ever had a TV show. He never raised his voice on air. He will not hit you hard. He will, however, paint.",
+    tip: "If he stops to paint a happy little tree, he heals a lot. Don't let him finish. When he starts tapping the brush, that's the flurry: hold block until it's over.",
+    intro: "We don't make mistakes. Just happy little accidents.", win: "And that's a happy little knockout.", lose: "That's okay. Everybody needs a friend.",
+    moves: [
+      { id: "dab", name: "Little Dab", kind: "jab", side: "LR", w: 3, dmg: 5, tell: 700 },
+      { id: "fan", name: "Fan Brush", kind: "hook", side: "LR", w: 2, dmg: 8 },
+      { id: "devil", name: "Beat the Devil Out of It", kind: "combo", w: 1.6, chain: ["dab", "dab", "dab", "dab", "dab", "dab"], bubble: "BEAT THE DEVIL OUT OF IT!", cd: 9000, sig: true },
+      { id: "tree", name: "Happy Little Tree", kind: "taunt", side: "C", w: 1.6, pose: "paint", effect: "heal", heal: 15, tell: 1700, bubble: "a happy little tree…", cd: 8000 },
+      { id: "mountain", name: "Big Ol' Mountain", kind: "overhead", side: "C", w: 1, dmg: 14, tell: 1300, bubble: "LET'S PUT A MOUNTAIN HERE", cd: 9000 },
+    ],
+  },
+  {
+    id: "judy", name: "Judge Judy", short: "JUDY", nick: "Her Honor", sport: "Courtroom (TV)", cat: "tv",
+    ht: 61, wt: 105, pow: 3, spd: 6, chin: 5, gas: 7, iq: 10,
+    look: { skin: "#f2cdb0", hair: "bob", hairC: "#8a4b2a", top: "#141414", robe: true, trunks: "#141414", trim: "#ffffff", glove: "#6b4423" },
+    star: "Case Closed", perk: { id: "overruled", name: "Overruled", desc: "The first punch that would land on you each round is thrown out of court." },
+    why: "5'1\" and decades on the bench taking apart people who thought they were smarter than her. Feather-light hands, perfect reads.",
+    tip: "She covers up fast and counters if you punch her gloves. Be patient. The gavel comes straight down, so slip it. If she starts lecturing, interrupt her, or she'll fine you a star.",
+    intro: "Beauty fades. Dumb is forever.", win: "Case dismissed.", lose: "I'll be filing an appeal.",
+    moves: [
+      { id: "point", name: "Point of Order", kind: "jab", side: "LR", w: 3, dmg: 5 },
+      { id: "obj", name: "Objection!", kind: "hook", side: "LR", w: 2, dmg: 8 },
+      { id: "gavel", name: "ORDER!", kind: "overhead", side: "C", w: 1.5, dmg: 15, tell: 1100, pose: "gavel", bubble: "ORDER IN THE COURT!", cd: 8000, sig: true },
+      { id: "lecture", name: "Lecture", kind: "taunt", side: "C", w: 1.4, pose: "lecture", effect: "shake", bubble: "I'M SPEAKING!", cd: 9000 },
+      { id: "closed", name: "Case Closed", kind: "combo", w: 1, chain: ["point", "point", "gavel"], cond: (f) => f.round >= 2, cd: 10000 },
+    ],
+  },
+  {
+    id: "chestnut", name: "Joey Chestnut", short: "CHESTNUT", nick: "Jaws", sport: "Competitive Eating", cat: "tv",
+    ht: 71, wt: 230, pow: 6, spd: 6, chin: 8, gas: 10, iq: 6,
+    look: { skin: "#f0c8a6", hair: "short", hairC: "#3b2a1e", stubble: true, trunks: "#e8b000", trim: "#c8102e", glove: "#c8102e" },
+    star: "Dunk the Bun", perk: { id: "bottomless", name: "Bottomless", desc: "Your gas never runs out. You can always throw a punch." },
+    why: "5'11\", 230 lb, the most decorated competitive eater ever: 76 hot dogs in ten minutes. Ordinary in the ring until he eats, which he does faster than anyone alive.",
+    tip: "If he starts eating, he heals, and fast. Babe Ruth's hot dog was a snack; this is a buffet. Punish it right away. The bun dunk comes straight down.",
+    intro: "Seventy-six hot dogs in ten minutes. You're an appetizer.", win: "Still hungry.", lose: "Need… antacid.",
+    moves: [
+      { id: "jab", name: "Jab", kind: "jab", side: "LR", w: 3 },
+      { id: "hook", name: "Hook", kind: "hook", side: "LR", w: 2, dmg: 11 },
+      { id: "dunk", name: "Dunk the Bun", kind: "overhead", side: "C", w: 1.5, dmg: 18, pose: "dunk", bubble: "DUNK THE BUN!", cd: 8000, sig: true },
+      { id: "eat", name: "Speed Eat", kind: "taunt", side: "C", w: 1.8, pose: "eat", effect: "heal", heal: 20, tell: 1700, bubble: "*nom nom nom nom*", cd: 9000 },
+      { id: "chug", name: "Chew & Chug", kind: "combo", w: 1.2, chain: ["jab", "jab", "hook"], cd: 7000 },
+    ],
+  },
+  {
+    id: "fieri", name: "Guy Fieri", short: "FIERI", nick: "The Mayor of Flavortown", sport: "Food TV", cat: "tv",
+    ht: 70, wt: 230, pow: 7, spd: 5, chin: 7, gas: 6, iq: 5,
+    look: { skin: "#f0c09a", hair: "spiky", hairC: "#f6e7a3", goatee: true, goateeC: "#8a6a3a", top: "#151515", flames: true, shirt: true, trunks: "#151515", trim: "#ff7a00", glove: "#ff6a00" },
+    star: "Donkey Sauce", perk: { id: "flavortown", name: "Flavortown", desc: "Every star punch that lands heals you 10." },
+    why: "5'10\", 230 lb of frosted tips and flame shirts. Sturdy and loud, fuelled entirely by diner food. Not quick.",
+    tip: "Big, slow, and loves to show off. When he squeezes the donkey sauce, that's your opening. When the flames come out, that's the Flavortown Express. You can't block it, so get out of the way.",
+    intro: "We're ridin' the bus to Flavortown, and you're on the menu!", win: "That's MONEY!", lose: "Off the hook… and onto the floor.",
+    moves: [
+      { id: "taste", name: "Taste Test", kind: "jab", side: "LR", w: 3 },
+      { id: "ddd", name: "Triple D", kind: "hook", side: "LR", w: 2, dmg: 12 },
+      { id: "express", name: "Flavortown Express", kind: "charge", side: "C", w: 1.6, dmg: 20, tell: 1000, pose: "charge", bubble: "FLAVORTOWN!", cd: 8000, sig: true },
+      { id: "sauce", name: "Donkey Sauce", kind: "taunt", side: "C", w: 1.3, pose: "sauce", effect: "buff", bubble: "DONKEY SAUCE!", cd: 10000 },
+      { id: "dives", name: "Diners, Drive-ins & Dives", kind: "combo", w: 1.2, chain: ["taste", "ddd", "ddd"], cd: 9000 },
+    ],
+  },
+  {
+    id: "flav", name: "Flavor Flav", short: "FLAV", nick: "Hype Man", sport: "Hype (TV)", cat: "tv",
+    ht: 67, wt: 140, pow: 3, spd: 9, chin: 4, gas: 6, iq: 6,
+    look: { skin: "#4a2c1a", hair: "short", hairC: "#111111", shades: true, clock: true, trunks: "#e53935", trim: "#ffd23f", glove: "#ffd23f" },
+    star: "Yeah Boyyy", perk: { id: "yeahboy", name: "YEAH BOYYY", desc: "Every star you earn also gives you 4 gas back." },
+    why: "5'7\" and maybe 140 lb with the clock on. A hype man: lightning hands, light punches, and he never stops talking.",
+    tip: "Fast and only sort of dangerous. Watch the clock: when he asks what time it is, he winds the round clock back, so hit him first. His hype flurries go side to side.",
+    intro: "YEEEAAAHH BOYYY! What time is it? It's YOUR bedtime!", win: "Flavor Flaaav! Yeah boy!", lose: "Time out! TIME OUT!",
+    moves: [
+      { id: "jab", name: "Jab", kind: "jab", side: "LR", w: 4, dmg: 5, tell: 560 },
+      { id: "hook", name: "Hook", kind: "hook", side: "LR", w: 2, dmg: 8 },
+      { id: "hype", name: "Hype Man", kind: "combo", w: 1.6, chain: ["jab", "jab", "jab", "hook"], bubble: "YEAH BOYYY!", cd: 7000, sig: true },
+      { id: "time", name: "What Time Is It?", kind: "taunt", side: "C", w: 1.2, pose: "clock", effect: "clock", bubble: "WHAT TIME IS IT?!", cd: 12000 },
+      { id: "fake", name: "Stutter Step", kind: "feint", side: "LR", w: 1 },
+    ],
+  },
+  {
+    id: "ramsay", name: "Gordon Ramsay", short: "RAMSAY", nick: "Hell's Chef", sport: "Cooking (TV)", cat: "tv",
+    ht: 74, wt: 200, pow: 6, spd: 7, chin: 6, gas: 9, iq: 8,
+    look: { skin: "#f1c09a", hair: "side", hairC: "#d9b26a", top: "#f7f7f2", chef: true, shirt: true, trunks: "#222222", trim: "#c8102e", glove: "#9aa3ad" },
+    star: "Lamb Sauce", perk: { id: "yeschef", name: "Yes, Chef!", desc: "Your counter-punches stun twice as long." },
+    why: "6'2\", a marathon and Ironman finisher who has yelled at people professionally for twenty years. Quick hands, endless stamina, zero patience.",
+    tip: "When he screams IT'S RAW, punch him in the mouth. Let him finish the rant and you lose a star and your wind. The frying pan comes straight down, so slip it.",
+    intro: "Look at that stance. It's RAAAW!", win: "Done. Perfectly cooked.", lose: "…Finally. Some good food.",
+    moves: [
+      { id: "chop", name: "Quick Chop", kind: "jab", side: "LR", w: 3, tell: 560 },
+      { id: "jul", name: "Julienne", kind: "hook", side: "LR", w: 2, dmg: 11 },
+      { id: "raw", name: "IT'S RAW!", kind: "taunt", side: "C", w: 1.6, pose: "rant", effect: "shake", bubble: "IT'S RAAAW!!", cd: 8000 },
+      { id: "pan", name: "Frying Pan", kind: "overhead", side: "C", w: 1.5, dmg: 19, tell: 1050, pose: "pan", bubble: "SERVICE!", cd: 8000, sig: true },
+      { id: "rush", name: "Dinner Rush", kind: "combo", w: 1.4, chain: ["chop", "jul", "chop", "jul"], cd: 8000 },
+    ],
+  },
+  {
+    id: "konishiki", name: "Konishiki", short: "KONISHIKI", nick: "The Dump Truck", sport: "Sumo", cat: "sports",
+    ht: 73, wt: 630, pow: 10, spd: 2, chin: 10, gas: 2, iq: 4,
+    look: { skin: "#b9875f", hair: "topknot", hairC: "#111111", trunks: "#3b2a6b", trim: "#3b2a6b", mawashi: true, glove: "#efe8d6", nosocks: true },
+    star: "Hakkeyoi!", perk: { id: "sumo", name: "630 lb", desc: "You take 30% less damage, but your dodges are slow." },
+    why: "6'1\" and 630 lb: the heaviest wrestler in sumo history, and the first foreign-born ozeki. Nothing he throws is fast. Everything he throws moves the ring.",
+    tip: "The slowest tells in the game, and the heaviest hands. He tires fast: survive round one and he's yours. When he throws the salt he's getting his wind back. Don't let him.",
+    intro: "Hakkeyoi! …That means 'get ready.'", win: "Oshidashi. Pushed out.", lose: "Time for chanko.",
+    moves: [
+      { id: "tsu", name: "Tsuppari", kind: "jab", side: "LR", w: 3, dmg: 11, tell: 780 },
+      { id: "slap", name: "Big Slap", kind: "hook", side: "LR", w: 2, dmg: 15 },
+      { id: "barrage", name: "Tsuppari Barrage", kind: "combo", w: 1.4, chain: ["tsu", "tsu", "tsu"], cd: 8000 },
+      { id: "belly", name: "Belly Bump", kind: "charge", side: "C", w: 1.5, dmg: 30, tell: 1300, pose: "charge", bubble: "HAKKEYOI!", cd: 8000, sig: true },
+      { id: "salt", name: "Salt Throw", kind: "taunt", side: "C", w: 1.2, pose: "salt", effect: "heal", heal: 12, bubble: "*purifies the ring*", cd: 11000 },
+    ],
+  },
+  {
+    id: "rodman", name: "Dennis Rodman", short: "RODMAN", nick: "The Worm", sport: "Basketball", cat: "sports",
+    ht: 79, wt: 210, pow: 6, spd: 8, chin: 7, gas: 10, iq: 6, whiffMul: 0.8,
+    look: { skin: "#5a3a22", hair: "short", hairC: "#39d353", hairCycle: ["#39d353", "#ff4fa3", "#3a7bff", "#ffd23f"], nosering: true, trunks: "#111111", trim: "#ce1141", num: "91", glove: "#ff4fa3" },
+    star: "The Worm", perk: { id: "worm", name: "The Worm", desc: "You shake off getting hit 40% faster." },
+    why: "6'7\", 210 lb, five rings and seven straight rebounding titles. A relentless motor, he rebounds off every miss, and his hair is a different color every round.",
+    tip: "He bounces back off his own misses faster than anyone, so your window is short. Hit once and get out. When he dives, it's for a loose ball: slip it.",
+    intro: "You can't out-hustle me. Nobody can.", win: "Rebound.", lose: "Whatever. I'm dyeing it pink.",
+    moves: [
+      { id: "jab", name: "Jab", kind: "jab", side: "LR", w: 3, tell: 580 },
+      { id: "hook", name: "Hook", kind: "hook", side: "LR", w: 2, dmg: 11 },
+      { id: "dive", name: "Loose Ball Dive", kind: "charge", side: "C", w: 1.5, dmg: 18, tell: 900, pose: "charge", bubble: "LOOSE BALL!", cd: 7000, sig: true },
+      { id: "putback", name: "Putback", kind: "combo", w: 1.5, chain: ["jab", "hook", "jab"], cd: 6000 },
+      { id: "flip", name: "Hair Flip", kind: "taunt", side: "C", w: 0.8, pose: "vee", effect: "pace", bubble: "*new color*", cd: 12000 },
+    ],
+  },
+  {
+    id: "mrt", name: "Mr. T", short: "MR. T", nick: "The Fool-Pitier", sport: "Bouncing (TV)", cat: "tv",
+    ht: 70, wt: 230, pow: 9, spd: 6, chin: 9, gas: 7, iq: 5,
+    look: { skin: "#4a2c1a", hair: "mohawk", hairC: "#111111", goatee: true, mustache: true, chains: true, trunks: "#4b5b2a", trim: "#ffd23f", glove: "#c8102e" },
+    star: "Fool Stopper", perk: { id: "pity", name: "I Pity the Fool", desc: "Counter-punching a taunt does double damage." },
+    why: "5'10\", 230 lb, a former bouncer and bodyguard who won 'America's Toughest Bouncer' twice. Heavy hands, a granite chin, and a lot of gold.",
+    tip: "The gold chain swings like a hook, so slip away from the side it's on. He shouts before the big one. And he's proud: when he stops to pity you, hit him.",
+    intro: "I pity the fool who steps in this ring!", win: "Quit your jibber-jabber.", lose: "…Treat your mother right.",
+    moves: [
+      { id: "jab", name: "Jibber Jabber", kind: "jab", side: "LR", w: 3, dmg: 8 },
+      { id: "chain", name: "Gold Chain", kind: "hook", side: "LR", w: 2.4, dmg: 13 },
+      { id: "upper", name: "Uppercut", kind: "upper", side: "LR", w: 1.4, dmg: 16 },
+      { id: "fool", name: "Fool Stopper", kind: "hook", side: "LR", w: 1.5, dmg: 22, tell: 1300, pose: "windup", bubble: "FOOL!", cd: 8000, sig: true },
+      { id: "pity", name: "I Pity the Fool", kind: "taunt", side: "C", w: 1.2, pose: "pity", effect: "buff", bubble: "I PITY THE FOOL!", cd: 10000 },
+    ],
+  },
+  {
+    id: "rock", name: "The Rock", short: "THE ROCK", nick: "The Most Electrifying", sport: "Wrestling", cat: "tv",
+    ht: 77, wt: 260, pow: 9, spd: 6, chin: 9, gas: 7, iq: 7,
+    look: { skin: "#a66a43", hair: "bald", hairC: "#111111", trunks: "#111111", trim: "#c9a227", glove: "#111111", tattoo: true },
+    star: "Rock Bottom", perk: { id: "electric", name: "Electrifying", desc: "Three-star punches hit 50% harder." },
+    why: "6'5\", 260 lb, a former Miami defensive lineman who became wrestling's biggest star. Massive, strong, and he cannot resist showing off.",
+    tip: "The People's Elbow has the longest wind-up in the building. He has to run the ropes first. Wait, slip it, and punish him. When the eyebrow goes up, that's your shot.",
+    intro: "Know your role.", win: "Just bring it.", lose: "The Rock… needs a minute.",
+    moves: [
+      { id: "jab", name: "Jab", kind: "jab", side: "LR", w: 3, dmg: 9 },
+      { id: "hook", name: "Rock Hook", kind: "hook", side: "LR", w: 2, dmg: 14 },
+      { id: "bottom", name: "Rock Bottom", kind: "upper", side: "LR", w: 1.4, dmg: 18 },
+      { id: "elbow", name: "The People's Elbow", kind: "overhead", side: "C", w: 1.6, dmg: 30, tell: 2100, whiff: 1600, pose: "elbow", bubble: "THE PEOPLE'S ELBOW!", cd: 9000, sig: true },
+      { id: "brow", name: "The Eyebrow", kind: "taunt", side: "C", w: 1.2, pose: "eyebrow", effect: "buff", bubble: "…", cd: 10000 },
+    ],
+  },
 ];
 
 export const BY_ID = Object.fromEntries(FIGHTERS.map((f) => [f.id, f]));
 
 // The ladder, easiest to hardest. Your own fighter is skipped, and the last
 // one left is the title fight.
-export const ORDER = ["ruth", "brady", "gretzky", "biles", "tiger", "serena", "bolt", "shaq", "bo", "jordan"];
+export const ORDER = [
+  "bobross", "ruth", "judy", "chestnut", "brady", "fieri", "flav",
+  "gretzky", "ramsay", "biles", "konishiki", "tiger", "rodman", "serena",
+  "mrt", "bolt", "rock", "shaq", "bo", "jordan",
+];
 
 export const ladderFor = (meId) => ORDER.filter((id) => id !== meId);
 
@@ -228,11 +395,18 @@ export const ladderFor = (meId) => ORDER.filter((id) => id !== meId);
 export const SECRET = "tyson";
 export const SECRET_RANK = 9;
 
-export const CIRCUITS = [
-  { name: "Rookie Circuit", from: 0, to: 2 },
-  { name: "All-Star Circuit", from: 3, to: 5 },
-  { name: "Hall of Fame Circuit", from: 6, to: 7 },
-  { name: "G.O.A.T. Title", from: 8, to: 8 },
-];
+// Split a ladder into three circuits and the title fight.
+export function circuitsFor(n) {
+  const body = n - 1, a = Math.ceil(body / 3), b = Math.ceil((body - a) / 2);
+  return [
+    { name: "Rookie Circuit", from: 0, to: a - 1 },
+    { name: "Prime Time Circuit", from: a, to: a + b - 1 },
+    { name: "Hall of Fame Circuit", from: a + b, to: body - 1 },
+    { name: "G.O.A.T. Title", from: body, to: body },
+  ];
+}
+
+// Difficulty 0 (first rung) … 8 (title fight), whatever the ladder length.
+export const rankAt = (i, n) => (n <= 1 ? 8 : (i * 8) / (n - 1));
 
 export const fmtHt = (inches) => `${Math.floor(inches / 12)}'${inches % 12}"`;
