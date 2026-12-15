@@ -377,6 +377,42 @@ export const FIGHTERS = [
       { id: "brow", name: "The Eyebrow", kind: "taunt", side: "C", w: 1.2, pose: "eyebrow", effect: "buff", bubble: "…", cd: 10000 },
     ],
   },
+  {
+    id: "exotic", name: "Joe Exotic", short: "JOE EXOTIC", nick: "The Tiger King", sport: "Big Cats (TV)", cat: "tv",
+    ht: 70, wt: 190, pow: 6, spd: 5, chin: 6, gas: 5, iq: 4,
+    look: { skin: "#eabf98", hair: "mullet", hairC: "#f3e2a0", mustache: true, mustacheC: "#9a7436", earring: true, top: "#e8892c", shirt: true, tiger: true, trunks: "#1a1a1a", trim: "#e8892c", glove: "#1a1a1a" },
+    star: "Big Cat Pounce", perk: { id: "tigerking", name: "Tiger King", desc: "Every star punch brings a big cat with it: +35% damage and a longer daze." },
+    why: "About 5'10\" and 190 lb, a bleached mullet, a rhinestone wardrobe and two hundred tigers. A showman first and a fighter a distant second.",
+    tip: "He can't stop performing. The pounce is a big crouch and a lunge — slip it, never block it. When he starts singing, he's wide open, and he sings a lot.",
+    intro: "Hey all you cool cats and kittens!", win: "That's how we do it in Oklahoma.", lose: "…I'm gonna need a sequel.",
+    moves: [
+      { id: "jab", name: "Jab", kind: "jab", side: "LR", w: 3, dmg: 7 },
+      { id: "swipe", name: "Tiger Swipe", kind: "hook", side: "LR", w: 2.4, dmg: 12 },
+      { id: "mullet", name: "Mullet Whip", kind: "feint", side: "LR", w: 1.4 },
+      { id: "pounce", name: "Big Cat Pounce", kind: "charge", side: "C", w: 1.5, dmg: 21, tell: 1300, whiff: 1200, pose: "crouch", bubble: "ROAAAR!", cd: 8000, sig: true },
+      { id: "tour", name: "Park Tour", kind: "combo", w: 1.2, chain: ["jab", "swipe", "swipe"], cd: 8000 },
+      { id: "song", name: "Country Ballad", kind: "taunt", side: "C", w: 1.6, pose: "sing", effect: "heal", heal: 12, bubble: "♪ I saw a tiger… ♪", cd: 10000 },
+      { id: "vote", name: "Vote Joe", kind: "taunt", side: "C", w: 0.9, pose: "fistpump", effect: "buff", bubble: "VOTE JOE!", cd: 14000 },
+    ],
+  },
+  {
+    id: "irwin", name: "Steve Irwin", short: "IRWIN", nick: "The Crocodile Hunter", sport: "Wildlife (TV)", cat: "tv",
+    ht: 70, wt: 180, pow: 6, spd: 8, chin: 8, gas: 10, iq: 7,
+    look: { skin: "#e2a77c", hair: "side", hairC: "#d8b56a", top: "#b8a174", shirt: true, khaki: true, trunks: "#9c8a5e", trim: "#6b5a36", glove: "#6b8e3a" },
+    star: "Croc Jaws", perk: { id: "crikey", name: "Crikey!", desc: "Reflexes from wrangling crocs: every third clean dodge earns a star." },
+    why: "5'10\", 180 lb, and spent a life jumping on crocodiles and catching snakes by hand. Reflexes like nobody else on this list, and an energy that never runs down.",
+    tip: "Quick hands and he never tires, so you won't outlast him. The croc roll comes in fast and twisting — dodge each one the other way. When he yells 'Crikey!' he's admiring you, not watching you.",
+    intro: "Crikey! Look at the size of this one!", win: "She's a beauty, mate.", lose: "Ah, she got me. Fair dinkum.",
+    moves: [
+      { id: "snake", name: "Snake Grab", kind: "jab", side: "LR", w: 3.2, dmg: 7, tell: 540 },
+      { id: "wrestle", name: "Croc Wrestle", kind: "hook", side: "LR", w: 2.2, dmg: 12 },
+      { id: "jump", name: "Jump the Croc", kind: "upper", side: "LR", w: 1.3, dmg: 15 },
+      { id: "jaws", name: "Croc Jaws", kind: "overhead", side: "C", w: 1.4, dmg: 19, tell: 1100, bubble: "SNAP!", cd: 8000, sig: true },
+      { id: "roll", name: "Croc Roll", kind: "combo", w: 1.4, chain: ["wrestle", "wrestle", "wrestle", "jump"], bubble: "CROC ROLL!", cd: 9000 },
+      { id: "crikey", name: "Crikey!", kind: "taunt", side: "C", w: 1.1, pose: "crikey", effect: "buff", bubble: "CRIKEY!", cd: 11000 },
+      { id: "beauty", name: "She's a Beauty", kind: "feint", side: "LR", w: 1 },
+    ],
+  },
 ];
 
 export const BY_ID = Object.fromEntries(FIGHTERS.map((f) => [f.id, f]));
@@ -384,8 +420,8 @@ export const BY_ID = Object.fromEntries(FIGHTERS.map((f) => [f.id, f]));
 // The ladder, easiest to hardest. Your own fighter is skipped, and the last
 // one left is the title fight.
 export const ORDER = [
-  "bobross", "ruth", "judy", "chestnut", "brady", "fieri", "flav",
-  "gretzky", "ramsay", "biles", "konishiki", "tiger", "rodman", "serena",
+  "bobross", "ruth", "exotic", "judy", "chestnut", "brady", "fieri", "flav",
+  "gretzky", "irwin", "ramsay", "biles", "konishiki", "tiger", "rodman", "serena",
   "mrt", "bolt", "rock", "shaq", "bo", "jordan",
 ];
 

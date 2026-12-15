@@ -234,6 +234,8 @@ export function poseFor(o, G, now, look) {
         case "eyebrow": mix("gr", { x: sw * 0.15, y: -r * 0.2, s: 1 }, e); P.face = "eyebrow"; P.tilt = 0.08; break;
         case "clock": mix("gl", { x: -sw * 0.3, y: 18 * k, s: 0.9 }, e); mix("gr", { x: sw * 0.3, y: 18 * k, s: 0.9 }, e); P.face = "shout"; P.crouch += Math.abs(Math.sin(now / 90)) * 8; break;
         case "salt": { const toss = clamp((p - 0.3) / 0.3, 0, 1); mix("gr", { x: sw + 20 * k, y: lerp(20 * k, -110 * k, toss), s: 0.9 }, e); P.prop = toss > 0.2 ? "salt" : null; P.face = "focus"; break; }
+        case "sing": { const sway = Math.sin(now / 260); mix("gr", { x: sw * 0.12, y: -r * 1.9, s: 0.9 }, e); mix("gl", { x: -sw - 30 * k, y: -40 * k + sway * 10, s: 0.9 }, e); P.prop = "mic"; P.face = "shout"; P.lean = sway * 6; P.tilt = sway * 0.08; break; }
+        case "crikey": { const bob = Math.abs(Math.sin(now / 140)); mix("gl", { x: -sw * 0.4, y: 10 * k, s: 0.9 }, e); mix("gr", { x: sw + 34 * k, y: -50 * k - bob * 10, s: 0.9 }, e); P.crouch += 14 * e; P.face = "shout"; break; }
         case "shrug": P.gl = { x: -sw - 26 * k, y: 18 * k, s: 0.95 }; P.gr = { x: sw + 26 * k, y: 18 * k, s: 0.95 }; P.shrug = 8 * e; P.tilt = 0.1; break;
         default: break;
       }
@@ -308,13 +310,14 @@ function face(ctx, x, y, r, kind, look, flash, now) {
     ctx.fillStyle = "#3a1a14"; ctx.beginPath(); ctx.ellipse(x, y + r * 0.5, r * 0.22, r * 0.09, 0, 0, Math.PI * 2); ctx.fill();
   }
   if (look.stubble) { ctx.fillStyle = "rgba(60,40,25,0.28)"; ctx.beginPath(); ctx.ellipse(x, y + r * 0.6, r * 0.7, r * 0.42, 0, 0, Math.PI); ctx.fill(); }
-  if (look.mustache) { ctx.fillStyle = "#151515"; ctx.beginPath(); ctx.ellipse(x - r * 0.18, y + r * 0.32, r * 0.22, r * 0.08, 0.2, 0, Math.PI * 2); ctx.ellipse(x + r * 0.18, y + r * 0.32, r * 0.22, r * 0.08, -0.2, 0, Math.PI * 2); ctx.fill(); }
+  if (look.mustache) { ctx.fillStyle = look.mustacheC || "#151515"; ctx.beginPath(); ctx.ellipse(x - r * 0.18, y + r * 0.32, r * 0.22, r * 0.08, 0.2, 0, Math.PI * 2); ctx.ellipse(x + r * 0.18, y + r * 0.32, r * 0.22, r * 0.08, -0.2, 0, Math.PI * 2); ctx.fill(); }
   if (look.shades) {
     ctx.fillStyle = "#0d0d0d";
     [-1, 1].forEach((s) => { ctx.beginPath(); ctx.ellipse(x + s * ex, ey, r * 0.26, r * 0.2, 0, 0, Math.PI * 2); ctx.fill(); });
     ctx.fillRect(x - ex, ey - r * 0.05, ex * 2, r * 0.07);
     ctx.fillStyle = "rgba(255,255,255,0.35)"; [-1, 1].forEach((s) => ctx.fillRect(x + s * ex - r * 0.12, ey - r * 0.1, r * 0.08, r * 0.05));
   }
+  if (look.earring) { ctx.strokeStyle = "#ffd23f"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x - r * 0.98, y + r * 0.3, r * 0.09, 0, Math.PI * 2); ctx.stroke(); ctx.beginPath(); ctx.arc(x + r * 0.98, y + r * 0.3, r * 0.09, 0, Math.PI * 2); ctx.stroke(); }
   if (look.nosering) { ctx.strokeStyle = "#d9d9d9"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x + r * 0.1, y + r * 0.22, r * 0.07, 0, Math.PI * 2); ctx.stroke(); }
   if (look.eyeblack) { ctx.fillStyle = "#111"; [-1, 1].forEach((s) => ctx.fillRect(x + s * ex - r * 0.17, ey + r * 0.2, r * 0.34, r * 0.1)); }
   if (flash) {
@@ -348,6 +351,11 @@ function hairFront(ctx, x, y, r, look) {
     case "flow":
       ctx.beginPath(); ctx.ellipse(x - r * 0.98, y + r * 0.35, r * 0.22, r * 0.55, 0.1, 0, Math.PI * 2); ctx.ellipse(x + r * 0.98, y + r * 0.35, r * 0.22, r * 0.55, -0.1, 0, Math.PI * 2); ctx.fill();
       ctx.beginPath(); ctx.arc(x, y, r * 1.06, Math.PI * 1.02, Math.PI * 1.98); ctx.quadraticCurveTo(x + r * 0.3, y - r * 0.5, x - r * 0.2, y - r * 0.62); ctx.quadraticCurveTo(x - r * 0.7, y - r * 0.5, x - r * 1.04, y - r * 0.05); ctx.fill();
+      break;
+    case "mullet":
+      ctx.beginPath(); ctx.moveTo(x - r * 0.95, y + r * 0.1); ctx.quadraticCurveTo(x - r * 1.35, y + r * 0.8, x - r * 1.05, y + r * 1.35); ctx.lineTo(x - r * 0.7, y + r * 0.9); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(x + r * 0.95, y + r * 0.1); ctx.quadraticCurveTo(x + r * 1.35, y + r * 0.8, x + r * 1.05, y + r * 1.35); ctx.lineTo(x + r * 0.7, y + r * 0.9); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.arc(x, y, r * 1.05, Math.PI * 1.02, Math.PI * 1.98); ctx.quadraticCurveTo(x + r * 0.3, y - r * 0.75, x - r * 0.3, y - r * 0.62); ctx.quadraticCurveTo(x - r * 0.8, y - r * 0.5, x - r * 1.04, y - r * 0.05); ctx.fill();
       break;
     case "puff":
       ctx.beginPath(); ctx.arc(x, y - r * 1.15, r * 0.6, 0, Math.PI * 2); ctx.fill();
@@ -476,6 +484,15 @@ function props(ctx, P, G, cx, shY, headY, now) {
       for (let i = 0; i < 30; i++) { const a = i * 2.39, d = ((now / 600 + i / 30) % 1); ctx.fillRect(cx + gr.x + Math.cos(a) * d * 60, shY + gr.y - G.gr + Math.sin(a) * d * 40 - 20 + d * d * 50, 2, 2); }
       break;
     }
+    case "mic": {
+      const x = cx + gr.x - G.gr * 0.2, y = shY + gr.y - G.gr * 2.1;
+      ctx.fillStyle = "#222"; ctx.fillRect(x - 2.5, y, 5, r * 0.7);
+      ctx.fillStyle = "#9aa3ad"; ctx.beginPath(); ctx.arc(x, y - 2, r * 0.22, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#ffd23f"; ctx.font = `900 ${Math.round(r * 0.55)}px system-ui`;
+      for (let i = 0; i < 2; i++) { const d = (now / 900 + i / 2) % 1; ctx.globalAlpha = 1 - d; ctx.fillText("♪", x - r * 0.6 - d * 18 + i * r, y - r * 0.4 - d * 30); }
+      ctx.globalAlpha = 1;
+      break;
+    }
     case "zap": {
       ctx.strokeStyle = "#ffd100"; ctx.lineWidth = 4; ctx.lineJoin = "round";
       const x = cx + gl.x - G.gr, y = shY + gl.y - G.gr;
@@ -549,12 +566,21 @@ export function drawFighter(ctx, f, G, P, cx, gy, now, { sunday = false, alpha =
       for (let i = 0; i <= 8; i++) { const fx = bx - ww + (i / 8) * ww * 2; ctx.lineTo(fx, waistY - Hb * (i % 2 ? 0.02 : 0.07)); }
       ctx.lineTo(bx + ww, waistY); ctx.closePath(); ctx.fill();
     }
+    if (look.tiger) {
+      ctx.strokeStyle = "#1a1a1a"; ctx.lineWidth = 3; ctx.lineCap = "round";
+      for (let i = 0; i < 4; i++) for (const sx of [-1, 1]) {
+        const yy = shY + Hb * (0.05 + i * 0.075), x0 = bx + sx * ww * 0.95, x1 = bx + sx * ww * 0.35;
+        ctx.beginPath(); ctx.moveTo(x0, yy); ctx.quadraticCurveTo((x0 + x1) / 2, yy + 5, x1, yy + 2 + (i % 2) * 4); ctx.stroke();
+      }
+      ctx.lineCap = "butt";
+    }
+    if (look.khaki) { ctx.strokeStyle = shade(top, -0.35); ctx.lineWidth = 1.5; for (const sx of [-1, 1]) ctx.strokeRect(bx + sx * sw * 0.42 - r * 0.28, shY + Hb * 0.06, r * 0.56, r * 0.5); }
     if (look.chef) { ctx.fillStyle = "#222"; for (let i = 0; i < 2; i++) for (const sx of [-1, 1]) { ctx.beginPath(); ctx.arc(bx + sx * sw * 0.3, shY + Hb * (0.06 + i * 0.07), 2.5, 0, Math.PI * 2); ctx.fill(); } }
     if (look.robe) {
       ctx.fillStyle = "#fff";
       ctx.beginPath(); ctx.moveTo(bx - r * 0.7, shY - 2); ctx.lineTo(bx, shY + r * 0.9); ctx.lineTo(bx + r * 0.7, shY - 2); ctx.lineTo(bx + r * 0.4, shY - 2); ctx.lineTo(bx, shY + r * 0.45); ctx.lineTo(bx - r * 0.4, shY - 2); ctx.closePath(); ctx.fill();
     }
-    if (look.shirt && !look.chef && !look.flames) { ctx.strokeStyle = shade(top, -0.3); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(bx, shY + 4); ctx.lineTo(bx, waistY); ctx.stroke(); }
+    if (look.shirt && !look.chef && !look.flames && !look.tiger) { ctx.strokeStyle = shade(top, -0.3); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(bx, shY + 4); ctx.lineTo(bx, waistY); ctx.stroke(); }
   } else if (top) {
     ctx.fillStyle = top;
     ctx.beginPath();
@@ -678,6 +704,7 @@ function hairBack(ctx, x, y, r, look) {
     case "spiky": ctx.beginPath(); for (let i = 0; i <= 12; i++) { const a = Math.PI * (0.9 + (i / 12) * 1.2); const rr = r * (i % 2 ? 1.05 : 1.5); ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); } ctx.closePath(); ctx.fill(); break;
     case "bob": ctx.beginPath(); ctx.arc(x, y, r * 1.12, Math.PI * 0.9, Math.PI * 2.1); ctx.lineTo(x + r * 1.1, y + r * 0.6); ctx.lineTo(x - r * 1.1, y + r * 0.6); ctx.closePath(); ctx.fill(); break;
     case "mohawk": ctx.fillRect(x - r * 0.22, y - r * 1.5, r * 0.44, r * 1.6); break;
+    case "mullet": ctx.beginPath(); ctx.arc(x, y, r * 1.05, Math.PI * 0.85, Math.PI * 2.15); ctx.lineTo(x + r * 0.75, y + r * 1.45); ctx.quadraticCurveTo(x, y + r * 1.7, x - r * 0.75, y + r * 1.45); ctx.closePath(); ctx.fill(); break;
     case "topknot": ctx.beginPath(); ctx.arc(x, y, r * 1.03, Math.PI * 0.95, Math.PI * 2.05); ctx.fill(); ctx.beginPath(); ctx.ellipse(x, y - r * 1.1, r * 0.42, r * 0.2, 0, 0, Math.PI * 2); ctx.fill(); break;
     case "flow": ctx.beginPath(); ctx.arc(x, y, r * 1.05, Math.PI * 0.85, Math.PI * 2.15); ctx.lineTo(x + r * 0.9, y + r * 0.9); ctx.lineTo(x - r * 0.9, y + r * 0.9); ctx.closePath(); ctx.fill(); break;
     default: ctx.beginPath(); ctx.arc(x, y, r * 1.03, Math.PI * 0.92, Math.PI * 2.08); ctx.fill(); break;
@@ -855,6 +882,8 @@ export function viewEvent(view, e, fight) {
     case "clock": pop("+0:20 ON THE CLOCK", "#ffcb05", 16, 90); break;
     case "overruled": pop("OVERRULED!", "#9fd8ff", 20, 300); break;
     case "accident": pop("happy little accident", "#3ddc97", 13, 320); break;
+    case "roar": pop("ROAAAR!", "#e8892c", 22, 240); break;
+    case "crikey": pop("CRIKEY!", "#ffd23f", 20, 300); break;
     case "buff": pop("POWERED UP", "#ff7a6a", 14, 110); break;
     case "gassed": pop("GASSED!", "#ff7ac0", 22, 330); break;
     case "recovered": pop("second wind", "#5ac8fa", 14, 330); break;
