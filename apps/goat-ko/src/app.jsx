@@ -4,6 +4,8 @@ import { FIGHTERS, BY_ID, ORDER, ladderFor, circuitsFor, rankAt, SECRET, SECRET_
 import { Fight, DIFF } from "./engine.js";
 import { W, H, draw, makeView, viewEvent, drawPortrait, drawFighter, geom } from "./render.js";
 import { sfx, unlock, setMuted } from "./sound.js";
+import { Brawl, BW, BH, drawBrawl, kitFor } from "./brawl.js";
+import { Dash, DW, DH, drawDash } from "./dash.js";
 
 // G.O.A.T. K.O. — sports legends in a boxing ring, seen from behind your own
 // fighter. engine.js runs a fight, render.js draws it, roster.js is who they
@@ -53,6 +55,21 @@ function App() {
   };
 
   if (screen === "howto") return <HowTo onBack={() => setScreen("title")} />;
+  // ----- the side-on modes: Bolt is the test pilot ------------------------------------
+  if (screen === "brawlPick") {
+    return <Pick title="Brawl · Bolt vs…" exclude={PILOT} data={data} onBack={() => setScreen("title")} onPick={(id) => { unlock(); setFoe(id); setFightKey((k) => k + 1); setScreen("brawl"); }} />;
+  }
+  if (screen === "brawl") {
+    const rank = foe === SECRET ? SECRET_RANK : rankAt(Math.max(0, ORDER.indexOf(foe)), ORDER.length);
+    return <BrawlScreen key={fightKey} me={BY_ID[PILOT]} foe={BY_ID[foe]} rank={rank} diff={data.diff} muted={data.muted} onMute={() => patch({ muted: !data.muted })}
+      onResult={(r) => setData((d) => { const b = d.brawl || { w: 0, l: 0, beaten: [] }; return { ...d, brawl: { w: b.w + (r.win ? 1 : 0), l: b.l + (r.win ? 0 : 1), beaten: r.win && !b.beaten.includes(foe) ? [...b.beaten, foe] : b.beaten } }; })}
+      onRematch={() => setFightKey((k) => k + 1)} onExit={() => setScreen("brawlPick")} onMenu={() => setScreen("title")} />;
+  }
+  if (screen === "dash") {
+    return <DashScreen key={fightKey} me={BY_ID[PILOT]} rivals={roster(data)} rec={data.dash || {}} muted={data.muted} onMute={() => patch({ muted: !data.muted })}
+      onResult={(r) => setData((d) => { const o = d.dash || {}; return { ...d, dash: { best: Math.max(o.best || 0, r.metres), best100: r.best != null && (o.best100 == null || r.best < o.best100) ? r.best : o.best100, kos: (o.kos || 0) + r.kos, runs: (o.runs || 0) + 1 } }; })}
+      onRetry={() => setFightKey((k) => k + 1)} onMenu={() => setScreen("title")} />;
+  }
   if (screen === "pick") {
     return <Pick title={mode === "career" ? "Choose your legend" : "Exhibition · your fighter"} data={data}
       onBack={() => setScreen("title")} onPick={(id) => { setMe(id); setScreen(mode === "career" ? "ladder" : "pickFoe"); }} />;
@@ -79,8 +96,17 @@ function App() {
       onExit={() => setScreen(mode === "career" ? "ladder" : "pickFoe")}
       onMenu={() => setScreen("title")} />;
   }
-  return <Title data={data} patch={patch} go={(m) => { unlock(); if (m === "howto") setScreen("howto"); else { setMode(m); setScreen("pick"); } }} />;
+  return <Title data={data} patch={patch} go={(m) => {
+    unlock();
+    if (m === "howto") setScreen("howto");
+    else if (m === "brawl") setScreen("brawlPick");
+    else if (m === "dash") { setFightKey((k) => k + 1); setScreen("dash"); }
+    else { setMode(m); setScreen("pick"); }
+  }} />;
 }
+
+// Who you play as in the side-on modes, for now.
+const PILOT = "bolt";
 
 // The ladder, plus the secret fighter once someone has beaten him.
 const roster = (data) => (data.unlocked?.[SECRET] ? [...ORDER, SECRET] : ORDER);
@@ -121,8 +147,25 @@ function Header({ title, onBack, right }) {
 }
 
 // ----- screens -------------------------------------------------------------------
+const MODES = [["boxing", "🥊", "Boxing"], ["brawl", "👊", "Brawl"], ["dash", "⚡", "Dash"]];
+
+function ModeCard({ blurb, pilot, controls, stat, cta, onGo }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ background: C.panel, border: `1px solid ${C.line}`, borderRadius: 14, padding: 12, fontSize: 14, lineHeight: 1.4 }}>
+        <div>{blurb}</div>
+        <div style={{ color: C.gold, marginTop: 6 }}>{pilot}</div>
+        <div style={{ color: C.dim, fontSize: 12, marginTop: 6 }}>{controls}</div>
+        {stat && <div style={{ color: C.green, fontSize: 12, marginTop: 6, fontWeight: 800 }}>{stat}</div>}
+      </div>
+      <button style={{ ...btn(C.gold, "#1a1200"), fontSize: 20, padding: 16 }} onClick={onGo}>{cta}</button>
+      <div style={{ fontSize: 11, color: C.dim, textAlign: "center" }}>Prototype mode · more fighters playable once Bolt feels right</div>
+    </div>
+  );
+}
+
 function Title({ data, patch, go }) {
-  const r = data.record;
+  const r = data.record, gm = data.mode || "boxing";
   return (
     <div style={{ minHeight: "100dvh", display: "flex", flexDirection: "column", padding: "calc(env(safe-area-inset-top) + 24px) 18px 24px", gap: 16, maxWidth: 520, margin: "0 auto" }}>
       <div style={{ textAlign: "center", marginTop: 12 }}>
@@ -132,9 +175,30 @@ function Title({ data, patch, go }) {
       <div style={{ display: "flex", justifyContent: "center", gap: 2, flexWrap: "wrap" }}>
         {roster(data).map((id) => <Portrait key={id} f={BY_ID[id]} size={38} mood={id === "jordan" ? "tongue" : id === SECRET ? "angry" : "grin"} />)}
       </div>
-      <button style={{ ...btn(C.gold, "#1a1200"), fontSize: 20, padding: 16 }} onClick={() => go("career")}>Career · climb the ladder</button>
-      <button style={btn()} onClick={() => go("exhibition")}>Exhibition · any matchup</button>
-      <button style={btn()} onClick={() => go("howto")}>How to fight</button>
+      <div style={{ display: "flex", gap: 6 }}>
+        {MODES.map(([k, icon, label]) => (
+          <button key={k} onClick={() => patch({ mode: k })} style={{ ...btn(gm === k ? C.gold : C.panel2, gm === k ? "#1a1200" : C.text), flex: 1, padding: "10px 4px", fontSize: 15, display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
+            <span style={{ fontSize: 20 }}>{icon}</span>{label}
+          </button>
+        ))}
+      </div>
+      {gm === "boxing" && <>
+        <button style={{ ...btn(C.gold, "#1a1200"), fontSize: 20, padding: 16 }} onClick={() => go("career")}>Career · climb the ladder</button>
+        <button style={btn()} onClick={() => go("exhibition")}>Exhibition · any matchup</button>
+        <button style={btn()} onClick={() => go("howto")}>How to fight</button>
+      </>}
+      {gm === "brawl" && <ModeCard
+        blurb="Side-on, one-on-one, best of three. Reach comes from height and knockback from weight. The ball players throw the ball."
+        pilot={`${BY_ID[PILOT].name} is the test pilot: ${kitFor(BY_ID[PILOT]).desc}`}
+        controls="◀ ▶ walk · walk away to block · ▼ crouch-block · ▲ jump · Punch · Kick (▼+Kick sweeps) · Special · ★ Super when the meter's full"
+        stat={data.brawl ? `Record ${data.brawl.w}–${data.brawl.l} · beaten ${data.brawl.beaten.length} of ${roster(data).length - 1}` : null}
+        cta="Bolt vs… choose an opponent" onGo={() => go("brawl")} />}
+      {gm === "dash" && <ModeCard
+        blurb="A side-scrolling sprint with real distances. Jump hurdles, slide under whatever the roster is throwing, punch through legends in your lane. Three hearts."
+        pilot="Grab ⚡ to fill Lightning: 1.8× speed and you smash through everything. Can you break 9.58 for a 100 m?"
+        controls="JUMP · SLIDE (hold) · PUNCH · ⚡ — or tap the track to jump"
+        stat={data.dash ? `Best ${data.dash.best} m · best 100 m ${data.dash.best100 != null ? data.dash.best100.toFixed(2) + " s" : "—"} · ${data.dash.kos} K.O.s` : null}
+        cta="On your marks" onGo={() => go("dash")} />}
       <div style={{ background: C.panel, border: `1px solid ${C.line}`, borderRadius: 14, padding: 12 }}>
         <div style={{ fontSize: 12, color: C.dim, fontWeight: 800, marginBottom: 8 }}>DIFFICULTY</div>
         <div style={{ display: "flex", gap: 6 }}>
@@ -143,7 +207,8 @@ function Title({ data, patch, go }) {
           ))}
         </div>
         <div style={{ fontSize: 12, color: C.dim, marginTop: 8 }}>
-          {data.diff === "rookie" ? "Slower tells, softer punches, and arrows that show you which way to slip." : data.diff === "legend" ? "Faster tells and harder punches. No arrows." : "The fight as designed."}
+          {gm === "dash" ? "Dash is the same race on every setting." : gm === "brawl" ? (data.diff === "rookie" ? "The computer blocks less and rarely punishes a miss." : data.diff === "legend" ? "The computer blocks more and punishes every miss." : "The fight as designed.")
+            : data.diff === "rookie" ? "Slower tells, softer punches, and arrows that show you which way to slip." : data.diff === "legend" ? "Faster tells and harder punches. No arrows." : "The fight as designed."}
         </div>
         <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, fontSize: 14 }}>
           <input type="checkbox" checked={!data.muted} onChange={() => patch({ muted: !data.muted })} /> Sound
@@ -496,6 +561,238 @@ function FightScreen({ me, foe, rank, diff, muted, champ, secret, onMute, onResu
       </div>
     </div>
   );
+}
+
+// ----- the side-on modes ----------------------------------------------------------------
+// One loop for both: step at 120 Hz, play the events, draw, and size the canvas
+// to the space above the controls.
+function useGame(game, LW, LH, draw, onEvent, pausedRef, onPhase) {
+  const canvasRef = useRef(null), wrapRef = useRef(null);
+  useEffect(() => {
+    const fit = () => {
+      const wr = wrapRef.current, c = canvasRef.current;
+      if (!wr || !c) return;
+      const s = Math.min(wr.clientWidth / LW, wr.clientHeight / LH);
+      const cw = Math.floor(LW * s), ch = Math.floor(LH * s), dpr = Math.min(2, window.devicePixelRatio || 1);
+      c.style.width = cw + "px"; c.style.height = ch + "px";
+      c.width = Math.floor(cw * dpr); c.height = Math.floor(ch * dpr); c._scale = s * dpr;
+    };
+    fit();
+    const ro = new ResizeObserver(fit); ro.observe(wrapRef.current);
+    return () => ro.disconnect();
+  }, []);
+  useEffect(() => {
+    let raf, last = performance.now(), acc = 0, lastPhase = null;
+    const STEP = 1000 / 120;
+    const frame = (now) => {
+      const dt = Math.min(100, now - last); last = now;
+      if (!pausedRef.current) { acc += dt; while (acc >= STEP) { game.step(STEP); acc -= STEP; } }
+      for (const e of game.events) onEvent(e);
+      game.events.length = 0;
+      const c = canvasRef.current;
+      if (c && c._scale) { const ctx = c.getContext("2d"); ctx.setTransform(c._scale, 0, 0, c._scale, 0, 0); draw(ctx, game, now); }
+      if (game.phase !== lastPhase) { lastPhase = game.phase; onPhase(game.phase); }
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return { canvasRef, wrapRef };
+}
+
+// A button that reports press and release, for things you hold.
+function Pad({ label, sub, bg, onDown, onUp, style, padRef }) {
+  return (
+    <button ref={padRef}
+      onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture?.(e.pointerId); unlock(); onDown?.(); if (navigator.vibrate) navigator.vibrate(6); }}
+      onPointerUp={() => onUp?.()} onPointerCancel={() => onUp?.()} onContextMenu={(e) => e.preventDefault()}
+      style={{ background: bg, color: "#fff", border: "none", borderRadius: 14, fontWeight: 900, fontSize: 16, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 1, touchAction: "none", userSelect: "none", WebkitUserSelect: "none", boxShadow: "inset 0 -4px 0 #0005", padding: 0, minHeight: 0, ...style }}>
+      <span>{label}</span>{sub && <span style={{ fontSize: 9, opacity: 0.85, fontWeight: 700 }}>{sub}</span>}
+    </button>
+  );
+}
+
+function usePause(game) {
+  const [paused, setPaused] = useState(false);
+  const pausedRef = useRef(false);
+  useEffect(() => { pausedRef.current = paused; }, [paused]);
+  useEffect(() => {
+    const vis = () => { if (document.hidden && game.phase !== "over") setPaused(true); };
+    document.addEventListener("visibilitychange", vis);
+    return () => document.removeEventListener("visibilitychange", vis);
+  }, []);
+  return [paused, setPaused, pausedRef];
+}
+
+const BRAWL_KEYS = { ArrowLeft: "left", ArrowRight: "right", ArrowDown: "down" };
+const BRAWL_TAP = { ArrowUp: "up", z: "punch", x: "kick", c: "special", v: "super", " ": "super" };
+
+function BrawlScreen({ me, foe, rank, diff, muted, onMute, onResult, onRematch, onExit, onMenu }) {
+  const gameRef = useRef(null);
+  if (!gameRef.current) gameRef.current = new Brawl(me, foe, { rank, diff, seed: (Math.random() * 2 ** 31) | 0 });
+  const g = gameRef.current;
+  const [phase, setPhase] = useState(g.phase);
+  const [paused, setPaused, pausedRef] = usePause(g);
+  const superRef = useRef(null);
+  const reported = useRef(false);
+  const { canvasRef, wrapRef } = useGame(g, BW, BH, (ctx, game, now) => {
+    drawBrawl(ctx, game, now);
+    if (superRef.current) superRef.current.style.opacity = game.p.meter >= 100 ? 1 : 0.35;
+  }, brawlSound, pausedRef, setPhase);
+  useEffect(() => {
+    const down = (e) => {
+      if (e.repeat) return;
+      if (e.key === "Escape" || e.key === "p") { setPaused((v) => !v); return; }
+      const h = BRAWL_KEYS[e.key], t = BRAWL_TAP[e.key] || BRAWL_TAP[e.key.toLowerCase?.()];
+      if (h) { g.hold(h, true); e.preventDefault(); } else if (t) { g.press(t); e.preventDefault(); }
+    };
+    const up = (e) => { const h = BRAWL_KEYS[e.key]; if (h) g.hold(h, false); };
+    window.addEventListener("keydown", down); window.addEventListener("keyup", up);
+    return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
+  }, []);
+  useEffect(() => { if (phase === "over" && !reported.current) { reported.current = true; onResult(g.result); } }, [phase]);
+  const kit = g.p.kit;
+  const hold = (h) => ({ onDown: () => g.hold(h, true), onUp: () => g.hold(h, false) });
+  const tap = (t) => ({ onDown: () => g.press(t) });
+  return (
+    <div style={{ height: "100dvh", display: "flex", flexDirection: "column", background: "#000", overflow: "hidden", userSelect: "none", WebkitUserSelect: "none", touchAction: "manipulation" }}>
+      <div ref={wrapRef} style={{ flex: 1, minHeight: 0, display: "flex", alignItems: "flex-end", justifyContent: "center", position: "relative", paddingTop: "env(safe-area-inset-top)", background: "linear-gradient(#0b0a12, #1b1540)" }}>
+        <canvas ref={canvasRef} style={{ display: "block" }} />
+        <button onClick={() => setPaused(true)} style={{ position: "absolute", top: "calc(env(safe-area-inset-top) + 6px)", right: 6, ...btn("#000a"), padding: "4px 9px", fontSize: 12 }}>II</button>
+        {paused && <Overlay>
+          <div style={{ fontSize: 28, fontWeight: 900 }}>Paused</div>
+          <button style={{ ...btn(C.gold, "#1a1200"), width: "100%" }} onClick={() => setPaused(false)}>Resume</button>
+          <button style={{ ...btn(), width: "100%" }} onClick={onMute}>{muted ? "Sound on" : "Sound off"}</button>
+          <button style={{ ...btn(), width: "100%" }} onClick={onExit}>Quit fight</button>
+        </Overlay>}
+        {phase === "over" && <Overlay>
+          <div style={{ fontSize: 30, fontWeight: 900, color: g.result.win ? C.gold : C.red }}>{g.result.win ? "YOU WIN!" : "YOU LOSE"}</div>
+          <div style={{ fontSize: 14, color: C.dim }}>Rounds {g.result.wins}–{g.result.losses}</div>
+          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+            <Portrait f={foe} size={56} mood={g.result.win ? "ko" : "grin"} />
+            <div style={{ background: "#fff", color: "#111", borderRadius: 12, padding: "8px 10px", fontWeight: 800, fontSize: 14 }}>“{g.result.win ? foe.lose : foe.win}”</div>
+          </div>
+          <button style={{ ...btn(C.gold, "#1a1200"), width: "100%" }} onClick={onRematch}>Rematch</button>
+          <button style={{ ...btn(), width: "100%" }} onClick={onExit}>New opponent</button>
+          <button style={{ ...btn(), width: "100%" }} onClick={onMenu}>Main menu</button>
+        </Overlay>}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr) 10px repeat(2, 1.15fr)", gridTemplateRows: "60px 60px", gap: 6, padding: "8px 8px calc(env(safe-area-inset-bottom) + 10px)", background: "#0b0a12" }}>
+        <div />
+        <Pad label="▲" sub="jump" bg="#2a5a8a" {...tap("up")} />
+        <div />
+        <div style={{ gridRow: "1 / span 2", gridColumn: 4 }} />
+        <Pad label="PUNCH" bg="#b0303a" {...tap("punch")} style={{ gridColumn: 5, gridRow: 1 }} />
+        <Pad label="KICK" bg="#7a2430" {...tap("kick")} style={{ gridColumn: 6, gridRow: 1 }} />
+        <Pad label="◀" bg="#2a3e5a" {...hold("left")} style={{ gridColumn: 1, gridRow: 2, fontSize: 22 }} />
+        <Pad label="▼" sub="crouch" bg="#4a4a5a" {...hold("down")} style={{ gridColumn: 2, gridRow: 2 }} />
+        <Pad label="▶" bg="#2a3e5a" {...hold("right")} style={{ gridColumn: 3, gridRow: 2, fontSize: 22 }} />
+        <Pad label="SPECIAL" sub={kit.special.name} bg="#2a6a4a" {...tap("special")} style={{ gridColumn: 5, gridRow: 2 }} />
+        <Pad label="★ SUPER" sub={kit.super.name} bg="linear-gradient(#e0a800,#a06d00)" padRef={superRef} {...tap("super")} style={{ gridColumn: 6, gridRow: 2, color: "#1a1200" }} />
+      </div>
+    </div>
+  );
+}
+
+function brawlSound(e) {
+  switch (e.k) {
+    case "bell": sfx.bell(true); break;
+    case "fight": sfx.crowd(false); break;
+    case "hit": if (e.big) sfx.star(); else sfx.punch(e.dmg > 5); if (!e.mine && navigator.vibrate) navigator.vibrate(e.big ? 60 : 25); break;
+    case "block": sfx.block(); break;
+    case "swing": case "jump": case "throw": sfx.whoosh(); break;
+    case "special": sfx.charge(); break;
+    case "super": sfx.flash(); sfx.charge(); break;
+    case "thud": sfx.hurt(true); break;
+    case "ko": sfx.crowd(true); sfx.bell(false); break;
+    case "time": sfx.bell(false); break;
+    case "nope": sfx.nope(); break;
+    case "over": if (e.win) sfx.fanfare(); else sfx.boo(); break;
+    default: break;
+  }
+}
+
+const DASH_TAP = { ArrowUp: "jump", " ": "jump", x: "punch", z: "bolt", c: "bolt" };
+
+function DashScreen({ me, rivals, rec, muted, onMute, onResult, onRetry, onMenu }) {
+  const gameRef = useRef(null);
+  if (!gameRef.current) gameRef.current = new Dash(me, { seed: (Math.random() * 2 ** 31) | 0, rivals });
+  const g = gameRef.current;
+  const [phase, setPhase] = useState(g.phase);
+  const [paused, setPaused, pausedRef] = usePause(g);
+  const boltRef = useRef(null);
+  const reported = useRef(false);
+  const { canvasRef, wrapRef } = useGame(g, DW, DH, (ctx, game, now) => {
+    drawDash(ctx, game, now);
+    if (boltRef.current) boltRef.current.style.opacity = game.meter >= 100 ? 1 : 0.35;
+  }, dashSound, pausedRef, setPhase);
+  useEffect(() => {
+    const down = (e) => {
+      if (e.repeat) return;
+      if (e.key === "Escape" || e.key === "p") { setPaused((v) => !v); return; }
+      if (e.key === "ArrowDown") { g.hold("duck", true); e.preventDefault(); return; }
+      const t = DASH_TAP[e.key] || DASH_TAP[e.key.toLowerCase?.()];
+      if (t) { unlock(); g.press(t); e.preventDefault(); }
+    };
+    const up = (e) => { if (e.key === "ArrowDown") g.hold("duck", false); };
+    window.addEventListener("keydown", down); window.addEventListener("keyup", up);
+    return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
+  }, []);
+  useEffect(() => { if (phase === "over" && !reported.current) { reported.current = true; onResult(g.result); } }, [phase]);
+  const r = g.result;
+  const newBest = r && r.metres > (rec.best || 0);
+  const newPB = r && r.best != null && (rec.best100 == null || r.best < rec.best100);
+  return (
+    <div style={{ height: "100dvh", display: "flex", flexDirection: "column", background: "#000", overflow: "hidden", userSelect: "none", WebkitUserSelect: "none", touchAction: "manipulation" }}>
+      <div ref={wrapRef} onPointerDown={(e) => { if (e.target === canvasRef.current) { unlock(); g.press("jump"); } }}
+        style={{ flex: 1, minHeight: 0, display: "flex", alignItems: "flex-end", justifyContent: "center", position: "relative", paddingTop: "env(safe-area-inset-top)", background: "linear-gradient(#05070f, #0a0f26)" }}>
+        <canvas ref={canvasRef} style={{ display: "block", touchAction: "none" }} />
+        <button onClick={() => setPaused(true)} style={{ position: "absolute", top: "calc(env(safe-area-inset-top) + 6px)", right: 6, ...btn("#000a"), padding: "4px 9px", fontSize: 12 }}>II</button>
+        {paused && <Overlay>
+          <div style={{ fontSize: 28, fontWeight: 900 }}>Paused</div>
+          <button style={{ ...btn(C.gold, "#1a1200"), width: "100%" }} onClick={() => setPaused(false)}>Resume</button>
+          <button style={{ ...btn(), width: "100%" }} onClick={onMute}>{muted ? "Sound on" : "Sound off"}</button>
+          <button style={{ ...btn(), width: "100%" }} onClick={onMenu}>Quit run</button>
+        </Overlay>}
+        {phase === "over" && r && <Overlay>
+          <div style={{ fontSize: 13, color: C.dim, fontWeight: 800, letterSpacing: 2 }}>OUT OF HEARTS</div>
+          <div style={{ fontSize: 40, fontWeight: 900, color: C.gold }}>{r.metres} m</div>
+          {newBest && <div style={{ color: C.green, fontWeight: 900 }}>New best distance!</div>}
+          <div style={{ fontSize: 14 }}>Best 100 m: <b style={{ color: r.best != null && r.best < 9.58 ? C.gold : C.text }}>{r.best != null ? `${r.best.toFixed(2)} s` : "—"}</b>{newPB && <span style={{ color: C.green }}> · personal best</span>}</div>
+          <div style={{ fontSize: 13, color: C.dim }}>{r.kos} legends knocked out of your lane · {r.splits.length ? `splits ${r.splits.map((x) => x.toFixed(1)).join(" / ")}` : "no full 100 m"}</div>
+          <div style={{ fontSize: 12, color: C.dim }}>{r.best != null && r.best < 9.58 ? "Faster than 9.58. Even he's impressed." : "The record is 9.58. Lightning is worth about two seconds a hundred — save it for a clean stretch."}</div>
+          <button style={{ ...btn(C.gold, "#1a1200"), width: "100%" }} onClick={onRetry}>Run again</button>
+          <button style={{ ...btn(), width: "100%" }} onClick={onMenu}>Main menu</button>
+        </Overlay>}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1.2fr 10px 1.2fr 1fr", gridTemplateRows: "78px", gap: 6, padding: "8px 8px calc(env(safe-area-inset-bottom) + 10px)", background: "#0b0a12" }}>
+        <Pad label="SLIDE" sub="hold" bg="#4a4a5a" onDown={() => g.hold("duck", true)} onUp={() => g.hold("duck", false)} />
+        <Pad label="JUMP" bg="#2a5a8a" onDown={() => g.press("jump")} style={{ fontSize: 20 }} />
+        <div />
+        <Pad label="PUNCH" bg="#b0303a" onDown={() => g.press("punch")} style={{ fontSize: 20 }} />
+        <Pad label="⚡" sub="Lightning" bg="linear-gradient(#e0a800,#a06d00)" padRef={boltRef} onDown={() => g.press("bolt")} style={{ fontSize: 24, color: "#1a1200" }} />
+      </div>
+    </div>
+  );
+}
+
+function dashSound(e) {
+  switch (e.k) {
+    case "go": sfx.bell(true); break;
+    case "jump": case "swing": sfx.whoosh(); break;
+    case "hit": if (e.big) sfx.star(); else sfx.punch(true); break;
+    case "hurt": sfx.hurt(true); if (navigator.vibrate) navigator.vibrate(70); break;
+    case "zap": sfx.starGain(); break;
+    case "heart": sfx.starGain(); break;
+    case "deflect": sfx.block(); break;
+    case "smash": sfx.punch(true); break;
+    case "super": sfx.flash(); sfx.charge(); break;
+    case "split": sfx.count(); break;
+    case "record": sfx.fanfare(); sfx.crowd(true); break;
+    case "nope": sfx.nope(); break;
+    case "over": sfx.boo(); break;
+    default: break;
+  }
 }
 
 function Overlay({ children }) {
