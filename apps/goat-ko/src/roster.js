@@ -196,6 +196,24 @@ export const FIGHTERS = [
       { id: "flu", name: "Flu Game", kind: "combo", w: 1.6, chain: ["jab", "cross", "jab", "air"], cond: (f) => f.o.hp < 50 || f.round >= 3, cd: 10000 },
     ],
   },
+  {
+    id: "tyson", name: "Mike Tyson", short: "TYSON", nick: "Iron Mike", sport: "Boxing", secret: true,
+    ht: 70, wt: 218, pow: 10, spd: 9, chin: 9, gas: 7, iq: 9,
+    look: { skin: "#4e3220", hair: "short", hairC: "#0d0d0d", trunks: "#111111", trim: "#2b2b2b", num: "", glove: "#8e1b22", nosocks: true },
+    star: "Kid Dynamite", perk: { id: "peekaboo", name: "Peek-a-Boo", desc: "Your guard is so tight that blocking stops uppercuts too." },
+    why: "The only actual boxer here, and the youngest heavyweight champion ever. Short for a heavyweight, so he works inside: head moving, hands high, then body hook, uppercut, lights out. Every rating is near the top.",
+    tip: "He keeps both gloves up and slips your punches; don't punch the gloves. His combo goes to the body, then the uppercut comes straight up: the hooks can be blocked, but slip the uppercut. When he crouches low, the leaping hook is coming. Move away from that side. You'll need every star you can get.",
+    intro: "Everybody has a plan until they get punched in the mouth.", win: "Baddest man on the planet.", lose: "...Respect. You earned that one.",
+    moves: [
+      { id: "jab", name: "Jab", kind: "jab", side: "LR", w: 1.6, tell: 520, dmg: 8 },
+      { id: "body", name: "Body Hook", kind: "hook", side: "LR", w: 2.6, dmg: 13, tell: 720 },
+      { id: "upper", name: "Uppercut", kind: "upper", side: "LR", w: 1.8, dmg: 18, tell: 820 },
+      { id: "weave", name: "Bob & Weave", kind: "feint", side: "LR", w: 1.6 },
+      { id: "leap", name: "Leaping Hook", kind: "hook", side: "LR", w: 1.5, dmg: 24, tell: 1000, whiff: 1050, pose: "crouch", bubble: "!!", cd: 7000, sig: true },
+      { id: "combo", name: "Iron Combo", kind: "combo", w: 2, chain: ["body", "body", "upper"], cd: 6500 },
+      { id: "stare", name: "Stare Down", kind: "taunt", side: "C", w: 0.7, pose: "stare", effect: "buff", bubble: "...", cd: 15000 },
+    ],
+  },
 ];
 
 export const BY_ID = Object.fromEntries(FIGHTERS.map((f) => [f.id, f]));
@@ -205,6 +223,10 @@ export const BY_ID = Object.fromEntries(FIGHTERS.map((f) => [f.id, f]));
 export const ORDER = ["ruth", "brady", "gretzky", "biles", "tiger", "serena", "bolt", "shaq", "bo", "jordan"];
 
 export const ladderFor = (meId) => ORDER.filter((id) => id !== meId);
+
+// Not on the ladder: unlocked by winning the title, playable once beaten.
+export const SECRET = "tyson";
+export const SECRET_RANK = 9;
 
 export const CIRCUITS = [
   { name: "Rookie Circuit", from: 0, to: 2 },

@@ -444,7 +444,7 @@ export class Fight {
       const into = away && ((p.side < 0 && o.side === "L") || (p.side > 0 && o.side === "R"));
       res = into ? "into" : "dodged";
     }
-    const unblockable = m.kind === "upper" || m.kind === "overhead" || m.kind === "charge";
+    const unblockable = (m.kind === "upper" && this.me.perk.id !== "peekaboo") || m.kind === "overhead" || m.kind === "charge";
     if (!res && p.st === "block") {
       if (unblockable) res = "guardbreak";
       else if (pp.tiny) res = "ducked";

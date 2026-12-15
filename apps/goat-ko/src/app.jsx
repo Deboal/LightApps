@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { FIGHTERS, BY_ID, ORDER, ladderFor, CIRCUITS, fmtHt } from "./roster.js";
+import { FIGHTERS, BY_ID, ORDER, ladderFor, CIRCUITS, SECRET, SECRET_RANK, fmtHt } from "./roster.js";
 import { Fight, DIFF } from "./engine.js";
 import { W, H, draw, makeView, viewEvent, drawPortrait, drawFighter, geom } from "./render.js";
 import { sfx, unlock, setMuted } from "./sound.js";
@@ -32,14 +32,16 @@ function App() {
 
   const career = me ? data.career[me] || { beaten: [], belts: 0 } : null;
   const ladder = me ? ladderFor(me) : [];
-  const rankOf = (foeId) => (mode === "career" ? ladder.indexOf(foeId) : Math.max(0, ORDER.indexOf(foeId) - (ORDER.indexOf(foeId) > ORDER.indexOf(me) ? 1 : 0)));
+  const rankOf = (foeId) => (foeId === SECRET ? SECRET_RANK : mode === "career" ? ladder.indexOf(foeId) : Math.max(0, ORDER.indexOf(foeId) - (ORDER.indexOf(foeId) > ORDER.indexOf(me) ? 1 : 0)));
+  const isChamp = (id) => mode === "career" && id === ladder[ladder.length - 1];
 
   const onResult = (res) => {
     setData((d) => {
       const rec = { ...d.record };
       if (res.win) { rec.w++; if (res.how !== "DEC") rec.ko++; } else rec.l++;
       const next = { ...d, record: rec };
-      if (mode === "career" && res.win) {
+      if (foe === SECRET && res.win) next.unlocked = { ...(d.unlocked || {}), [SECRET]: true };
+      if (mode === "career" && res.win && foe !== SECRET) {
         const c = d.career[me] || { beaten: [], belts: 0 };
         const beaten = c.beaten.includes(foe) ? c.beaten : [...c.beaten, foe];
         const champ = foe === ladder[ladder.length - 1];
@@ -59,18 +61,17 @@ function App() {
       onBack={() => setScreen("pick")} onPick={(id) => { setFoe(id); setScreen("vs"); }} />;
   }
   if (screen === "ladder") {
-    return <Ladder me={me} career={career} ladder={ladder} onBack={() => setScreen("pick")}
+    return <Ladder me={me} career={career} ladder={ladder} unlocked={!!data.unlocked?.[SECRET]} onBack={() => setScreen("pick")}
       onFight={(id) => { setFoe(id); setScreen("vs"); }}
       onReset={() => patch({ career: { ...data.career, [me]: { beaten: [], belts: career.belts } } })} />;
   }
   if (screen === "vs") {
-    return <Versus me={BY_ID[me]} foe={BY_ID[foe]} rank={rankOf(foe)} champ={mode === "career" && foe === ladder[ladder.length - 1]}
+    return <Versus me={BY_ID[me]} foe={BY_ID[foe]} rank={rankOf(foe)} champ={isChamp(foe)} secret={foe === SECRET}
       onBack={() => setScreen(mode === "career" ? "ladder" : "pickFoe")}
       onFight={() => { unlock(); setFightKey((k) => k + 1); setScreen("fight"); }} />;
   }
   if (screen === "fight") {
-    const champ = mode === "career" && foe === ladder[ladder.length - 1];
-    return <FightScreen key={fightKey} me={BY_ID[me]} foe={BY_ID[foe]} rank={rankOf(foe)} diff={data.diff} muted={data.muted} champ={champ}
+    return <FightScreen key={fightKey} me={BY_ID[me]} foe={BY_ID[foe]} rank={rankOf(foe)} diff={data.diff} muted={data.muted} champ={isChamp(foe)} secret={foe === SECRET}
       onMute={() => patch({ muted: !data.muted })}
       onResult={onResult}
       onRematch={() => setFightKey((k) => k + 1)}
@@ -79,6 +80,9 @@ function App() {
   }
   return <Title data={data} patch={patch} go={(m) => { unlock(); if (m === "howto") setScreen("howto"); else { setMode(m); setScreen("pick"); } }} />;
 }
+
+// The ladder, plus the secret fighter once someone has beaten him.
+const roster = (data) => (data.unlocked?.[SECRET] ? [...ORDER, SECRET] : ORDER);
 
 // ----- small pieces ------------------------------------------------------------
 function Portrait({ f, size = 56, mood = "normal", style }) {
@@ -125,7 +129,7 @@ function Title({ data, patch, go }) {
         <div style={{ fontSize: 54, fontWeight: 900, lineHeight: 1, margin: "8px 0", color: C.gold, textShadow: "0 4px 0 #a33, 0 0 30px #ffd23f55", fontStyle: "italic" }}>G.O.A.T.<br />K.O.</div>
       </div>
       <div style={{ display: "flex", justifyContent: "center", gap: 2, flexWrap: "wrap" }}>
-        {ORDER.map((id) => <Portrait key={id} f={BY_ID[id]} size={44} mood={id === "jordan" ? "tongue" : "grin"} />)}
+        {roster(data).map((id) => <Portrait key={id} f={BY_ID[id]} size={44} mood={id === "jordan" ? "tongue" : id === SECRET ? "angry" : "grin"} />)}
       </div>
       <button style={{ ...btn(C.gold, "#1a1200"), fontSize: 20, padding: 16 }} onClick={() => go("career")}>Career · climb the ladder</button>
       <button style={btn()} onClick={() => go("exhibition")}>Exhibition · any matchup</button>
@@ -174,7 +178,7 @@ function Pick({ title, onBack, onPick, exclude, data }) {
     <div style={{ maxWidth: 560, margin: "0 auto", paddingBottom: 30 }}>
       <Header title={title} onBack={onBack} />
       <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "0 12px" }}>
-        {ORDER.filter((id) => id !== exclude).map((id) => (
+        {roster(data).filter((id) => id !== exclude).map((id) => (
           <FighterCard key={id} f={BY_ID[id]} belts={data.career[id]?.belts || 0} onClick={() => onPick(id)} />
         ))}
       </div>
@@ -182,7 +186,12 @@ function Pick({ title, onBack, onPick, exclude, data }) {
   );
 }
 
-function Ladder({ me, career, ladder, onBack, onFight, onReset }) {
+function Ladder({ me, career, ladder, unlocked, onBack, onFight, onReset }) {
+  // Circuits are defined for a nine-rung ladder; playing as the secret
+  // fighter makes it ten, and the extra rung belongs to the Hall of Fame.
+  const extra = ladder.length - 9;
+  const circuits = CIRCUITS.map((c, i) => (i < 2 ? c : { ...c, from: c.from + (i === 2 ? 0 : extra), to: c.to + extra }));
+  const secretOpen = me !== SECRET && career.belts > 0;
   const f = BY_ID[me];
   const next = ladder.find((id) => !career.beaten.includes(id));
   return (
@@ -196,7 +205,7 @@ function Ladder({ me, career, ladder, onBack, onFight, onReset }) {
           {career.lastChamp && career.beaten.length === 0 && <div style={{ fontSize: 13, color: C.gold, fontWeight: 800 }}>Reigning G.O.A.T. — defend it from the bottom.</div>}
         </div>
       </div>
-      {CIRCUITS.map((c) => (
+      {circuits.map((c) => (
         <div key={c.name} style={{ padding: "0 12px 10px" }}>
           <div style={{ fontSize: 12, letterSpacing: 2, color: C.gold, fontWeight: 900, margin: "6px 4px" }}>{c.name.toUpperCase()}</div>
           {ladder.slice(c.from, c.to + 1).map((id) => {
@@ -214,6 +223,19 @@ function Ladder({ me, career, ladder, onBack, onFight, onReset }) {
           })}
         </div>
       ))}
+      {me !== SECRET && (
+        <div style={{ padding: "0 12px 10px" }}>
+          <div style={{ fontSize: 12, letterSpacing: 2, color: C.red, fontWeight: 900, margin: "6px 4px" }}>SECRET BOUT</div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, padding: 8, borderRadius: 12, background: secretOpen ? "#2a1015" : C.panel, border: `1px solid ${secretOpen ? C.red : C.line}`, opacity: secretOpen ? 1 : 0.5 }}>
+            <Portrait f={BY_ID[SECRET]} size={48} mood={unlocked ? "angry" : "secret"} />
+            <div style={{ flex: 1 }}>
+              <div style={{ fontWeight: 900 }}>{unlocked ? BY_ID[SECRET].name : "???"}</div>
+              <div style={{ fontSize: 12, color: C.dim }}>{secretOpen ? "Someone has been waiting for the champion." : "Win the G.O.A.T. title to find out."}</div>
+            </div>
+            {secretOpen && <button onClick={() => onFight(SECRET)} style={{ ...btn(C.red, "#fff"), padding: "10px 14px" }}>Fight</button>}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -243,10 +265,10 @@ function TaleOfTape({ me, foe }) {
   return <canvas ref={ref} style={{ width: 320, height: 250, display: "block", margin: "0 auto" }} />;
 }
 
-function Versus({ me, foe, rank, champ, onBack, onFight }) {
+function Versus({ me, foe, rank, champ, secret, onBack, onFight }) {
   return (
     <div style={{ maxWidth: 520, margin: "0 auto", paddingBottom: 30 }}>
-      <Header title={champ ? "🏆 Title fight" : "Tale of the tape"} onBack={onBack} />
+      <Header title={secret ? "⚠ A challenger appears" : champ ? "🏆 Title fight" : "Tale of the tape"} onBack={onBack} />
       <div style={{ display: "flex", justifyContent: "space-between", padding: "0 18px", fontWeight: 900 }}>
         <div>{me.name}</div><div style={{ color: C.red }}>VS</div><div style={{ textAlign: "right" }}>{foe.name}</div>
       </div>
@@ -275,7 +297,7 @@ function Versus({ me, foe, rank, champ, onBack, onFight }) {
       </div>
       <div style={{ padding: "8px 12px" }}>
         <button style={{ ...btn(C.red, "#fff"), width: "100%", fontSize: 22, padding: 16 }} onClick={onFight}>FIGHT!</button>
-        <div style={{ textAlign: "center", fontSize: 11, color: C.dim, marginTop: 6 }}>Ladder rung {rank + 1} of 9</div>
+        <div style={{ textAlign: "center", fontSize: 11, color: C.dim, marginTop: 6 }}>{secret ? "Secret bout · the only real boxer in the building" : `Ladder rung ${rank + 1} of 9`}</div>
       </div>
     </div>
   );
@@ -308,7 +330,7 @@ function HowTo({ onBack }) {
 // ----- the fight ----------------------------------------------------------------------
 const KEYS = { ArrowLeft: "dodgeL", ArrowRight: "dodgeR", a: "headL", s: "headR", z: "bodyL", x: "bodyR", " ": "star", Enter: "star" };
 
-function FightScreen({ me, foe, rank, diff, muted, champ, onMute, onResult, onRematch, onExit, onMenu }) {
+function FightScreen({ me, foe, rank, diff, muted, champ, secret, onMute, onResult, onRematch, onExit, onMenu }) {
   const canvasRef = useRef(null), wrapRef = useRef(null), starRef = useRef(null), punchRefs = useRef([]);
   const fightRef = useRef(null), viewRef = useRef(null);
   const [phase, setPhase] = useState("intro");
@@ -448,7 +470,7 @@ function FightScreen({ me, foe, rank, diff, muted, champ, onMute, onResult, onRe
         )}
         {phase === "over" && (
           <Overlay>
-            <Result fight={fight} me={me} foe={foe} champ={champ} />
+            <Result fight={fight} me={me} foe={foe} champ={champ} secret={secret} />
             <button style={{ ...btn(C.gold, "#1a1200"), width: "100%" }} onClick={onExit}>{fight.result.win ? "Continue" : "Back"}</button>
             <button style={{ ...btn(), width: "100%" }} onClick={onRematch}>Rematch</button>
             <button style={{ ...btn(), width: "100%" }} onClick={onMenu}>Main menu</button>
@@ -479,14 +501,14 @@ function Overlay({ children }) {
   );
 }
 
-function Result({ fight, me, foe, champ }) {
+function Result({ fight, me, foe, champ, secret }) {
   const r = fight.result, s = fight.stats;
   const how = r.how === "KO" ? "by knockout" : r.how === "TKO" ? "by technical knockout" : "on the judges' cards";
   const clock = Math.max(0, 180 - Math.ceil(r.clock / 1000));
   return (
     <>
       {r.win && champ && <div style={{ fontSize: 40 }}>🏆</div>}
-      <div style={{ fontSize: 30, fontWeight: 900, color: r.win ? C.gold : C.red }}>{r.win ? (champ ? "THE G.O.A.T.!" : "YOU WIN!") : "YOU LOSE"}</div>
+      <div style={{ fontSize: 30, fontWeight: 900, color: r.win ? C.gold : C.red }}>{r.win ? (secret ? "IRON BROKEN!" : champ ? "THE G.O.A.T.!" : "YOU WIN!") : "YOU LOSE"}</div>
       <div style={{ fontSize: 14, color: C.dim }}>
         {r.win ? me.name : foe.name} wins {how}{r.how !== "DEC" ? ` · round ${r.round}, ${Math.floor(clock / 60)}:${String(clock % 60).padStart(2, "0")}` : ""}
       </div>
@@ -496,7 +518,8 @@ function Result({ fight, me, foe, champ }) {
         <div style={{ background: "#fff", color: "#111", borderRadius: 12, padding: "8px 10px", fontWeight: 800, fontSize: 14 }}>“{r.win ? foe.lose : foe.win}”</div>
       </div>
       <div style={{ fontSize: 13, color: C.dim }}>Landed {s.pLanded}/{s.pThrown} · {s.counters} counters · {s.starsUsed} star punches · {s.dodges} slips · best run {s.bestCombo}</div>
-      {r.win && champ && <div style={{ fontSize: 13, color: C.gold }}>{me.name} takes the belt. The ladder resets — defend it.</div>}
+      {r.win && secret && <div style={{ fontSize: 13, color: C.gold }}>{foe.name} is unlocked. Pick him on the select screen.</div>}
+      {r.win && champ && <div style={{ fontSize: 13, color: C.gold }}>{me.name} takes the belt. A new name appears at the bottom of the ladder… </div>}
     </>
   );
 }
