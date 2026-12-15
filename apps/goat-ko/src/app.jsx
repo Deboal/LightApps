@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { FIGHTERS, BY_ID, ORDER, ladderFor, CIRCUITS, SECRET, SECRET_RANK, fmtHt } from "./roster.js";
+import { FIGHTERS, BY_ID, ORDER, ladderFor, circuitsFor, rankAt, SECRET, SECRET_RANK, fmtHt } from "./roster.js";
 import { Fight, DIFF } from "./engine.js";
 import { W, H, draw, makeView, viewEvent, drawPortrait, drawFighter, geom } from "./render.js";
 import { sfx, unlock, setMuted } from "./sound.js";
@@ -28,11 +28,12 @@ function App() {
   const [fightKey, setFightKey] = useState(0);
   useEffect(() => save("goat:save", data), [data]);
   useEffect(() => setMuted(data.muted), [data.muted]);
+  useEffect(() => { window.scrollTo(0, 0); }, [screen]); // a long ladder must not leave the next screen scrolled
   const patch = (p) => setData((d) => ({ ...d, ...p }));
 
   const career = me ? data.career[me] || { beaten: [], belts: 0 } : null;
   const ladder = me ? ladderFor(me) : [];
-  const rankOf = (foeId) => (foeId === SECRET ? SECRET_RANK : mode === "career" ? ladder.indexOf(foeId) : Math.max(0, ORDER.indexOf(foeId) - (ORDER.indexOf(foeId) > ORDER.indexOf(me) ? 1 : 0)));
+  const rankOf = (foeId) => (foeId === SECRET ? SECRET_RANK : mode === "career" ? rankAt(ladder.indexOf(foeId), ladder.length) : rankAt(Math.max(0, ORDER.indexOf(foeId)), ORDER.length));
   const isChamp = (id) => mode === "career" && id === ladder[ladder.length - 1];
 
   const onResult = (res) => {
@@ -129,7 +130,7 @@ function Title({ data, patch, go }) {
         <div style={{ fontSize: 54, fontWeight: 900, lineHeight: 1, margin: "8px 0", color: C.gold, textShadow: "0 4px 0 #a33, 0 0 30px #ffd23f55", fontStyle: "italic" }}>G.O.A.T.<br />K.O.</div>
       </div>
       <div style={{ display: "flex", justifyContent: "center", gap: 2, flexWrap: "wrap" }}>
-        {roster(data).map((id) => <Portrait key={id} f={BY_ID[id]} size={44} mood={id === "jordan" ? "tongue" : id === SECRET ? "angry" : "grin"} />)}
+        {roster(data).map((id) => <Portrait key={id} f={BY_ID[id]} size={38} mood={id === "jordan" ? "tongue" : id === SECRET ? "angry" : "grin"} />)}
       </div>
       <button style={{ ...btn(C.gold, "#1a1200"), fontSize: 20, padding: 16 }} onClick={() => go("career")}>Career · climb the ladder</button>
       <button style={btn()} onClick={() => go("exhibition")}>Exhibition · any matchup</button>
@@ -173,12 +174,21 @@ function FighterCard({ f, onClick, belts }) {
   );
 }
 
+const TABS = [["all", "All"], ["sports", "Sports"], ["tv", "TV & characters"]];
+
 function Pick({ title, onBack, onPick, exclude, data }) {
+  const [tab, setTab] = useState("all");
+  const ids = roster(data).filter((id) => id !== exclude && (tab === "all" || (BY_ID[id].cat || "sports") === tab));
   return (
     <div style={{ maxWidth: 560, margin: "0 auto", paddingBottom: 30 }}>
       <Header title={title} onBack={onBack} />
+      <div style={{ display: "flex", gap: 6, padding: "0 12px 10px" }}>
+        {TABS.map(([k, l]) => (
+          <button key={k} onClick={() => setTab(k)} style={{ ...btn(tab === k ? C.gold : C.panel2, tab === k ? "#1a1200" : C.text), flex: 1, padding: "8px 4px", fontSize: 13 }}>{l}</button>
+        ))}
+      </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "0 12px" }}>
-        {roster(data).filter((id) => id !== exclude).map((id) => (
+        {ids.map((id) => (
           <FighterCard key={id} f={BY_ID[id]} belts={data.career[id]?.belts || 0} onClick={() => onPick(id)} />
         ))}
       </div>
@@ -187,10 +197,7 @@ function Pick({ title, onBack, onPick, exclude, data }) {
 }
 
 function Ladder({ me, career, ladder, unlocked, onBack, onFight, onReset }) {
-  // Circuits are defined for a nine-rung ladder; playing as the secret
-  // fighter makes it ten, and the extra rung belongs to the Hall of Fame.
-  const extra = ladder.length - 9;
-  const circuits = CIRCUITS.map((c, i) => (i < 2 ? c : { ...c, from: c.from + (i === 2 ? 0 : extra), to: c.to + extra }));
+  const circuits = circuitsFor(ladder.length);
   const secretOpen = me !== SECRET && career.belts > 0;
   const f = BY_ID[me];
   const next = ladder.find((id) => !career.beaten.includes(id));
@@ -297,7 +304,7 @@ function Versus({ me, foe, rank, champ, secret, onBack, onFight }) {
       </div>
       <div style={{ padding: "8px 12px" }}>
         <button style={{ ...btn(C.red, "#fff"), width: "100%", fontSize: 22, padding: 16 }} onClick={onFight}>FIGHT!</button>
-        <div style={{ textAlign: "center", fontSize: 11, color: C.dim, marginTop: 6 }}>{secret ? "Secret bout · the only real boxer in the building" : `Ladder rung ${rank + 1} of 9`}</div>
+        <div style={{ textAlign: "center", fontSize: 11, color: C.dim, marginTop: 6 }}>{secret ? "Secret bout · the only real boxer in the building" : `Difficulty ${Math.round(rank * 10 / 8)} / 10`}</div>
       </div>
     </div>
   );
@@ -552,6 +559,9 @@ function sound(e, fight) {
     case "mash": sfx.mash(); break;
     case "nope": case "tired": sfx.nope(); break;
     case "over": if (e.win) sfx.fanfare(); else sfx.boo(); break;
+    case "shaken": sfx.hurt(false); break;
+    case "clock": sfx.count(); sfx.count(); break;
+    case "overruled": sfx.block(); break;
     default: break;
   }
 }

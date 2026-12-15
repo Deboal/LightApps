@@ -32,8 +32,9 @@ export function playerParams(f) {
     wind: 150 - f.spd * 9,            // ms from button to glove landing: 123 … 60
     rec: 330 - f.spd * 16,            // ms before you can act again: 282 … 170
     dodgeI: 300 + f.spd * 6,          // ms you are safe once a dodge starts
-    dodgeT: (520 - f.spd * 14) * (f.perk.id === "lightning" ? 0.7 : 1),
-    take: 1.35 - f.chin * 0.05,       // damage taken multiplier: 1.15 … 0.85
+    dodgeT: (520 - f.spd * 14) * (f.perk.id === "lightning" ? 0.7 : f.perk.id === "sumo" ? 1.3 : 1),
+    stun: f.perk.id === "worm" ? 230 : 380, // ms you are rocked after taking a punch
+    take: (1.35 - f.chin * 0.05) * (f.perk.id === "sumo" ? 0.7 : 1), // damage taken: 1.15 … 0.85
     gasMax: 12 + f.gas * 2,
     tiny: f.ht < 62,
   };
@@ -47,7 +48,7 @@ export function foeParams(f, rank) {
     hit: 0.55 + f.pow * 0.08,               // damage multiplier: 0.87 … 1.35
     take: (1.3 - f.chin * 0.05) * (1.15 - rank * 0.04), // damage taken: chin, and how far up the ladder
     pace: 1.4 - f.gas * 0.02 - rank * 0.045,
-    whiff: 1.25 - f.spd * 0.04,             // how long they stay open after missing
+    whiff: (1.25 - f.spd * 0.04) * (f.whiffMul || 1), // how long they stay open after missing
     comboLimit: 1 + (f.iq <= 7 ? 1 : 0) + (f.iq <= 5 ? 1 : 0), // hits off their guard before they cover
     guardSwitch: 2700 - f.iq * 170,
     fullGuard: 0.05 + f.iq * 0.022 + rank * 0.012,
@@ -120,13 +121,17 @@ export class Fight {
 
   startRoundPerks() {
     const id = this.me.perk.id;
+    this.p.overruled = id === "overruled";
     if (id === "boknows" || (id === "sunday" && this.round >= 3)) this.gainStar(1, true);
   }
 
   gainStar(n, quiet) {
     const before = this.p.stars;
     this.p.stars = Math.min(STAR_MAX, this.p.stars + n);
-    if (this.p.stars > before && !quiet) this.emit("star", { n: this.p.stars });
+    if (this.p.stars > before && !quiet) {
+      this.emit("star", { n: this.p.stars });
+      if (this.me.perk.id === "yeahboy") { this.p.gas = Math.min(this.pp.gasMax, this.p.gas + 4); if (this.p.gassed && this.p.gas >= 6) { this.p.gassed = false; this.emit("recovered"); } }
+    }
   }
 
   // ----- input ---------------------------------------------------------------
@@ -212,7 +217,7 @@ export class Fight {
       }
       case "dodge": if (p.t >= pp.dodgeT) this.toIdle(); break;
       case "block": if (!p.blockHeld && p.t >= 120) this.toIdle(); break;
-      case "hit": if (p.t >= 380) this.toIdle(); break;
+      case "hit": if (p.t >= pp.stun) this.toIdle(); break;
       default: break;
     }
   }
@@ -252,7 +257,7 @@ export class Fight {
       let dmg = base * this.rand(0.9, 1.1);
       let bonus = 1;
       if (res === "counter") {
-        bonus = o.st === "taunt" ? 1.3 : 1.6;
+        bonus = o.st === "taunt" ? (this.me.perk.id === "pity" ? 2.6 : 1.3) : 1.6;
         let n = 1;
         if (this.me.perk.id === "ace") n = 2;
         if (this.me.perk.id === "clutch" && this.lateInRound()) n += 1;
@@ -275,13 +280,18 @@ export class Fight {
         if (this.r() < this.fp.counter * 0.7) { o.quick = true; o.atkT = Math.min(o.atkT, 200); }
       }
       dmg *= bonus;
+      if (star && p.n >= 3 && this.me.perk.id === "electric") dmg *= 1.5;
+      if (star && this.me.perk.id === "flavortown") { p.hp = Math.min(100, p.hp + 10); this.emit("heal", { mine: true }); }
       this.hurtFoe(dmg);
       this.stats.pLanded++;
       o.combo++;
       this.stats.bestCombo = Math.max(this.stats.bestCombo, o.combo);
       this.emit("land", { where, dmg, star, n: star ? p.n : 0, hand: p.hand });
       if (o.st === "down") return;
-      if (star || res === "counter") { this.setFoe("dizzy", star ? 500 + p.n * 220 : 600); o.combo = 0; }
+      if (star || res === "counter") {
+        const chef = res === "counter" && this.me.perk.id === "yeschef" ? 2 : 1;
+        this.setFoe("dizzy", (star ? 500 + p.n * 220 : 600) * chef); o.combo = 0;
+      }
       else if (o.st === "whiff" || o.st === "dizzy" || o.st === "gap") { /* window keeps running */ }
       else { this.setFoe("stagger", 270); }
       return;
@@ -308,6 +318,7 @@ export class Fight {
 
   checkGas() {
     const p = this.p;
+    if (this.me.perk.id === "bottomless") { p.gas = Math.max(1, p.gas); return; }
     if (p.gas <= 0 && !p.gassed) { p.gas = 0; p.gassed = true; p.gasT = 0; this.emit("gassed"); }
   }
 
@@ -425,7 +436,15 @@ export class Fight {
 
   finishTaunt() {
     const o = this.o, m = o.move;
-    if (m.effect === "heal") { o.hp = Math.min(100, o.hp + 10); this.emit("heal"); }
+    if (m.effect === "heal") { o.hp = Math.min(100, o.hp + (m.heal || 10)); this.emit("heal"); }
+    if (m.effect === "shake") {
+      // a dressing-down: it costs you a star and your wind
+      const p = this.p;
+      if (p.stars > 0) { p.stars--; this.emit("starLost"); }
+      p.gas = Math.max(0, p.gas - 4); this.checkGas();
+      this.emit("shaken");
+    }
+    if (m.effect === "clock") { this.clock = Math.min(ROUND_MS, this.clock + 20000); this.emit("clock"); }
     if (m.effect === "buff") { o.buff = 1.35; this.emit("buff"); }
     if (m.effect === "pace") { o.buff = 1.15; this.toGuard(250); return; }
     if (m.effect === "brick") this.emit("brick");
@@ -472,7 +491,15 @@ export class Fight {
       return;
     }
     // hit, guard broken, or dodged straight into a hook
+    if (p.overruled) {
+      p.overruled = false;
+      this.emit("overruled");
+      if (more) this.queueChain(); else this.setFoe("recover", 380);
+      return;
+    }
     const caught = (p.st === "punch" || p.st === "star") && !p.done;
+    const accident = this.me.perk.id === "accident" && this.r() < 0.25;
+    if (accident) { dmg *= 0.5; this.emit("accident"); }
     dmg *= (res === "guardbreak" ? 0.7 : 1) * (caught ? 1.25 : 1) * pp.take * this.rand(0.92, 1.08);
     p.hp -= dmg; this.stats.oDealt += dmg; this.stats.oLanded++;
     p.gas -= 3; this.checkGas();
