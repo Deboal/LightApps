@@ -124,6 +124,11 @@ export function poseFor(o, G, now, look) {
           const ph = clamp(p / 0.55, 0, 1);
           if (p < 0.55) { mix(G2(side), { x: side * (sw + 30 * k), y: -120 * k, s: 0.9 }, ease(ph * 3)); P.face = "grin"; }
           else mix(G2(side), { x: side * (sw + G.gr * 2), y: -r * 0.9 + tremble, s: 0.95 }, ease((p - 0.55) / 0.2));
+        } else if (pose === "crouch") {
+          // sink low, then spring up into the hook
+          mix(G2(side), { x: side * (sw + G.gr * 1.4), y: r * 0.2 + tremble, s: 0.95 }, e);
+          mix(G2(-side), { x: -side * sw * 0.2, y: -r * 0.6, s: 1.1 }, e);
+          P.crouch += 34 * e; P.lean = -side * 12 * e;
         } else if (pose === "windup") {
           mix(G2(side), { x: side * (sw + 50 * k), y: -70 * k + tremble, s: 0.9 }, e);
           mix(G2(-side), { x: side * (sw * 0.6), y: -40 * k, s: 0.9 }, e);
@@ -211,6 +216,7 @@ export function poseFor(o, G, now, look) {
           P.face = "focus"; break;
         }
         case "snap": mix("gl", { x: -sw * 0.5, y: 30 * k, s: 1 }, e); mix("gr", { x: sw * 0.5, y: 30 * k, s: 1 }, e); P.prop = p < 0.6 ? "bat" : "batbroke"; P.face = "shout"; break;
+        case "stare": setG("full"); P.face = "angry"; P.crouch += 6; break;
         case "shrug": P.gl = { x: -sw - 26 * k, y: 18 * k, s: 0.95 }; P.gr = { x: sw + 26 * k, y: 18 * k, s: 0.95 }; P.shrug = 8 * e; P.tilt = 0.1; break;
         default: break;
       }
@@ -416,7 +422,7 @@ export function drawFighter(ctx, f, G, P, cx, gy, now, { sunday = false, alpha =
     ctx.beginPath(); ctx.moveTo(lx - legW / 2, trunkB - 4); ctx.lineTo(lx + legW / 2, trunkB - 4);
     ctx.lineTo(lx + s * 6 + legW * 0.35, gy + lift - 12); ctx.lineTo(lx + s * 6 - legW * 0.35, gy + lift - 12); ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.fillStyle = "#1b1b1f"; ctx.fillRect(lx + s * 6 - legW * 0.45, gy + lift - 16, legW * 0.9, 16);
-    ctx.fillStyle = "#fff"; ctx.fillRect(lx + s * 6 - legW * 0.45, gy + lift - 16, legW * 0.9, 3);
+    if (!look.nosocks) { ctx.fillStyle = "#fff"; ctx.fillRect(lx + s * 6 - legW * 0.45, gy + lift - 16, legW * 0.9, 3); }
     ctx.fillStyle = skin;
   });
 
@@ -802,4 +808,9 @@ export function drawPortrait(ctx, f, w, h, now = 0, mood = "normal") {
   drawFighter(ctx, f, G, P, vw / 2, gy, now);
   ctx.restore();
   void vh;
+  if (mood === "secret") {
+    ctx.save(); ctx.globalCompositeOperation = "source-atop"; ctx.fillStyle = "#07060c"; ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#ffd23f"; ctx.font = `900 ${h * 0.4}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("?", w / 2, h * 0.45);
+    ctx.restore();
+  }
 }
