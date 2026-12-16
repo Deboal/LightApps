@@ -194,6 +194,16 @@ ignored with only a warning**, and the query then runs as the table owner, who
 bypasses RLS. That failure mode reports every private row as world-readable when
 nothing is wrong.
 
+## A share link for an app with no sign-in
+
+`apps/string-art/src/persist.js` is the worked example. Anon can list all of
+`app_data`, so an app without sign-in that stores anything personal should
+not store it readable: it encrypts in the browser (AES-GCM) and puts the key
+after the `#` in the link, which browsers never send anywhere. A listing gets
+ciphertext; the link is the only way in. It does not stop deletes or
+overwrites (anon can do both) — tampering fails to decrypt rather than
+changing what the link shows, and the local copy is unaffected.
+
 ## Conventions
 
 - Keep apps small and dependency-light; reuse `shared/` rather than adding libs.
