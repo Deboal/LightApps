@@ -18,8 +18,12 @@ export const SYMBOLS = {
   gBattleTypeFlags: 0x02022b4c,
   /** which party slot each battler is -- the one we had wrong */
   gBattlerPartyIndexes: 0x02023bce,
+  /** both sides' live stats in battle, 0x58 bytes each; the foe is the second */
+  gBattleMons: 0x02023be4,
   /** which battle script instruction is running */
   gBattlescriptCurrInstr: 0x02023d74,
+  /** how the battle ended; 7 is caught */
+  gBattleOutcome: 0x02023e8a,
   /** learnMoveState at +0x1f says whether the yes/no box is listening yet */
   gBattleScripting: 0x02023fc4,
   /** a pointer; expGetterMonId at +0x10 is the party slot being offered the move */
@@ -34,6 +38,8 @@ export const SYMBOLS = {
   gPlayerPartyCount: 0x02024029,
   /** the six hundred bytes the whole policy is judged from */
   gPlayerParty: 0x02024284,
+  /** which pocket is open and where its cursor is */
+  gBagMenuState: 0x0203acfc,
   /** the generic menu cursor: position at +2, last valid index at +4. Every list menu in the field uses it, so nothing has to count its own presses */
   sMenu: 0x0203ade4,
   /** a pointer to the party menu's scratch struct. actions[] at +15 and numActions at +23 are the submenu entries as ids -- which is how the run can know SWITCH from ITEM instead of pressing A at both */
@@ -50,6 +56,8 @@ export const SYMBOLS = {
   gBattlerControllerFuncs: 0x03004fe0,
   /** SaveBlock1, which holds the position and the last heal */
   gSaveBlock1Ptr: 0x03005008,
+  /** SaveBlock2, whose encryptionKey hides item counts and money */
+  gSaveBlock2Ptr: 0x0300500c,
   /** sixteen forty-byte tasks; the evolution scene keeps its own copy of the question in one */
   gTasks: 0x03005090,
   /** in a battle */

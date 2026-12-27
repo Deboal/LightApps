@@ -9,6 +9,7 @@
 //
 // Run: node apps/gba/checks/policy-checks.mjs
 
+import { fakeRoutes } from "./fake-world.mjs";
 import { runner, previewOf, bestMove, spent } from "../src/policy.js";
 import { recorder } from "../src/route.js";
 import { BTN } from "../src/buttons.js";
@@ -866,10 +867,8 @@ function centreRoute() {
   const atlas = {
     covers: () => true,
     gridOf: () => ({ width: 9, height: 9, name: "F", at: () => true, isGrass: () => true }),
-    doorsOf: () => new Set(),
-    mapRoute: () => [],
+    ...fakeRoutes(() => atlas.gridOf()),
     centreInside: () => null,
-    nearestCentre: () => ({ hops: [], inside: { name: "C" }, door: { mapGroup: 3, mapNum: 5, x: 1, y: 1 } }),
     // A real patch answers `has` from a finite set. Saying yes to everything
     // makes the flood fill unbounded, which is a fault in the toy -- and was
     // worth finding, because the planner now refuses to outrun the patch.
@@ -1215,8 +1214,7 @@ function centreRoute() {
   const canHeal = {
     grassPatch: () => null,
     gridOf: () => null,
-    nearestCentre: () => null,
-    mapAt: () => null,
+    ...fakeRoutes(() => null),
     grindSpot: () => null,
   };
 

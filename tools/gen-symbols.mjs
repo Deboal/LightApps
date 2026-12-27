@@ -70,6 +70,10 @@ const WANTED = {
   // Learning a fifth move. The game asks two yes/no questions with the cursor
   // on YES, and A on the first one deletes a move for good.
   gBattlescriptCurrInstr: "which battle script instruction is running",
+  gBattleMons: "both sides' live stats in battle, 0x58 bytes each; the foe is the second",
+  gBattleOutcome: "how the battle ended; 7 is caught",
+  gBagMenuState: "which pocket is open and where its cursor is",
+  gSaveBlock2Ptr: "SaveBlock2, whose encryptionKey hides item counts and money",
   gBattleScripting: "learnMoveState at +0x1f says whether the yes/no box is listening yet",
   gBattleStruct: "a pointer; expGetterMonId at +0x10 is the party slot being offered the move",
   gMoveToLearn: "the move being offered",

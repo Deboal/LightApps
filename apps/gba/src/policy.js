@@ -20,8 +20,10 @@ import { follower, usable, ROUTE_STUCK } from "./route.js";
 // by the time either is called, both modules have finished evaluating.
 import { drive } from "./drive.js";
 import { sameKey, slotOfMon } from "./recovery.js";
-import { healTrip, goTo, leadWith } from "./journey.js";
+import { healTrip, goTo, leadWith, closedTo } from "./journey.js";
 import { learnKeys, learnNote, sendOutKeys } from "./prompts.js";
+import { catchKeys, ballsLeft } from "./catching.js";
+import { SPECIES, TYPES, against } from "./wild.js";
 
 /** Buttons have to be released to be pressed again: the game reads edges, so a
  *  held A advances one message and then nothing. Four frames down, eight up. */
@@ -46,6 +48,27 @@ const DIRS = [BTN.LEFT, BTN.DOWN, BTN.RIGHT, BTN.UP];
  *  than a pattern: wander freely inside this radius, and head back the moment
  *  it is exceeded. */
 const LEASH = 4;
+
+/**
+ * How badly a place suits a level, in levels. Nought is a good match: the wild
+ * ones around it or a little below. Above it they hit back harder than it
+ * can, and that is counted by how often one turns up; far below it there is
+ * no experience in it, which is slow rather than dangerous and counts less.
+ */
+export function mismatch(wild, level, mon = null) {
+  let bad = 0;
+  let share = 0;
+  for (const [species, low, high, percent] of wild || []) {
+    const typical = (low + high) / 2;
+    bad += percent * (typical > level + 1 ? typical - level - 1 : Math.max(0, level - 8 - typical) / 20);
+    // Nothing it knows can hurt this one. That is not a slower fight, it is no
+    // fight at all.
+    const best = mon && TYPES[species] ? bestMove(mon, { types: TYPES[species] }) : null;
+    if (best && best.power < 20) bad += percent * 5;
+    share += percent;
+  }
+  return share ? bad / share : 0;
+}
 
 /** Fights' worth of damage to keep in hand before setting off for a Centre.
  *
@@ -131,13 +154,22 @@ export const spent = (mon) => !!movesOf(mon) && !bestMove(mon);
  *  one it can keep using. A party where every move is a status move picks the
  *  one with PP anyway -- there is nothing better to do, and stopping on that
  *  alone would be wrong when Sing can still be the thing that ends a fight. */
-export function bestMove(mon) {
+export function bestMove(mon, foe = null) {
   const moves = movesOf(mon);
   if (!moves) return null;
+  // Against somebody in particular, power is only half of it: a THUNDERBOLT
+  // does nothing to a DIGLETT, and will go on doing nothing until its PP is
+  // gone. Its own type counts for half as much again.
+  const own = mon.record.species ? TYPES[mon.record.species] : null;
+  const worth = (id) => {
+    const move = MOVES[id];
+    if (!move || !foe || !foe.types) return move ? move.p : 0;
+    return move.p * against(move.t, foe.types) * (own && own.includes(move.t) ? 1.5 : 1);
+  };
   let best = null;
   moves.forEach((move, index) => {
     if (!move.id || move.pp === 0) return;
-    const power = MOVES[move.id] ? MOVES[move.id].p : 0;
+    const power = worth(move.id);
     if (!best || power > best.power || (power === best.power && move.pp > best.pp)) {
       best = { index, id: move.id, power, pp: move.pp };
     }
@@ -309,6 +341,21 @@ export function runner(policy, route = null, world = null) {
   let strays = 0;
   // Frames in a row with nobody left standing; see the party prompt below.
   let nobody = 0;
+  // A species to catch rather than a level to reach. Everything else about the
+  // run is the same -- the grass, the healing, the walking -- except that the
+  // battles it wants are the ones with this in them.
+  const seeking = (policy && policy.catch) || 0;
+  let softened = 0;
+  let lastFoeHp = null;
+  let caught = false;
+  // Frames in a row the bag has held nothing to throw. The game moves its save
+  // block about in memory between maps, and for a frame of that the bag reads
+  // empty with two dozen balls in it.
+  let ballless = 0;
+  // Turns this battle has refused to be run from.
+  let refusals = 0;
+  let triedToRun = false;
+  let wasAsking = false;
   // Set once the level is reached. The run is over then, but the game is
   // usually mid-battle, so it finishes the battle before letting go.
   let finished = null;
@@ -561,6 +608,7 @@ export function runner(policy, route = null, world = null) {
       }
       const share = mon.maxHp ? mon.hp / mon.maxHp : 0;
       ticks++;
+      ballless = seeking && state.bag && ballsLeft(state.bag) === 0 ? ballless + 1 : 0;
 
       // How hard the fights here actually hit, which is what "can I take
       // another one" depends on. Watched rather than assumed: HP on entering
@@ -646,7 +694,7 @@ export function runner(policy, route = null, world = null) {
         if (!canHeal) return { keys: 0, done: true, final: true, reason: `${mon.name} fainted.` };
         needsHeal = true;
       }
-      if (mon.level >= stopAtLevel) {
+      if (!seeking && mon.level >= stopAtLevel) {
         finished = `${mon.name} reached level ${mon.level}.`;
       }
       if (finished && !state.inBattle) {
@@ -656,7 +704,7 @@ export function runner(policy, route = null, world = null) {
         const free = state.fieldLocked !== true && (state.screen === undefined || state.screen === "overworld");
         settled = free ? settled + 1 : 0;
         if (settled > 30 || state.screen === undefined) {
-          return { keys: 0, done: true, final: true, reason: finished };
+          return { keys: 0, done: true, final: true, ok: true, reason: finished };
         }
         // A for a message in the overworld, B for a menu, nothing for a screen
         // with no name.
@@ -688,6 +736,11 @@ export function runner(policy, route = null, world = null) {
           damageUnseen = 0;
           lastBeat = null;
           stillFor = 0;
+          softened = 0;
+          lastFoeHp = null;
+          refusals = 0;
+          triedToRun = false;
+          wasAsking = false;
         }
         if (phase === "seek") {
           fleeing = 0;
@@ -712,6 +765,22 @@ export function runner(policy, route = null, world = null) {
         }
         const answer = learnKeys(state, tapping(elapsed));
         if (answer !== null) return { keys: answer };
+
+        const fight = state.fight;
+        const wanted = seeking && !(battle && battle.trainer) && fight && fight.foe && fight.foe.species === seeking;
+        if (wanted && fight.caught) caught = true;
+        if (caught) {
+          // B from here to the end. The Pokédex page and the text take either
+          // button, and the question at the end -- give it a nickname? -- opens
+          // a keyboard on A.
+          finished = `Caught a ${SPECIES[seeking]}.`;
+          return { keys: tapping(elapsed) ? BTN.B : 0 };
+        }
+        // A screen nobody here opened. Out of it, before anything else is
+        // pressed at it.
+        if ((state.screen === "bag" && !wanted) || state.screen === "summary") {
+          return { keys: tapping(elapsed) ? BTN.B : 0 };
+        }
 
         // Whether the battle is *responding*, rather than how long it has
         // lasted.
@@ -787,7 +856,26 @@ export function runner(policy, route = null, world = null) {
         // Undefined rather than false on a cartridge this cannot read, and the
         // fallback is the old behaviour: try to run. Guessing "trainer" for
         // every wild encounter would turn every interrupted walk into a fight.
-        const canFlee = !(battle && battle.trainer === true);
+        //
+        // Some wild ones cannot be fled either -- a DIGLETT's ability holds
+        // you there -- and that is not in any flag. Being asked again after
+        // choosing RUN is the evidence, and three times is enough of it.
+        const asking = !!battle && battle.menu === "action";
+        if (asking && !wasAsking && triedToRun) { refusals++; triedToRun = false; }
+        wasAsking = asking;
+        const canFlee = !(battle && battle.trainer === true) && refusals < 3;
+
+        if (wanted && activeSlot === targetSlot && fighterShare >= stopBelowHp && !spent(fighter)) {
+          if (lastFoeHp !== null && fight.foe.hp < lastFoeHp) softened++;
+          lastFoeHp = fight.foe.hp;
+          const keys = catchKeys(state, movesOf(fighter), { on: tapping(elapsed), softened });
+          if (keys !== null) return { keys };
+          if (ballless <= 60) return { keys: 0 };
+          return { keys: 0, done: true, final: true, reason: `Out of Poké Balls, with a ${SPECIES[seeking]} right there.` };
+        }
+        // Not the one. Leaving costs a turn and fighting costs several, and
+        // nothing about it is a reason to go and be healed.
+        const passing = seeking && canFlee && !wanted && mode === "grind";
 
         const why =
           !canFlee ? null
@@ -800,8 +888,8 @@ export function runner(policy, route = null, world = null) {
                   ? `${party[targetSlot] ? party[targetSlot].name : "it"} is not the one fighting`
                   : null;
 
-        if (why) {
-          if (canHeal) { needsHeal = true; healBecause = healBecause || why; }
+        if (why || passing) {
+          if (why && canHeal) { needsHeal = true; healBecause = healBecause || why; }
           // RUN is the fourth option, and the cursor reaches it the way the
           // move cursor does -- one axis per press, checked rather than
           // counted, and with the direction chosen from where the cursor is
@@ -813,6 +901,7 @@ export function runner(policy, route = null, world = null) {
             if (step) {
               return { keys: tapping(elapsed) ? step : 0 };
             }
+            triedToRun = true;
             return { keys: tapping(elapsed) ? BTN.A : 0 };
           }
           // Backing out of the move list to where RUN lives.
@@ -825,7 +914,7 @@ export function runner(policy, route = null, world = null) {
 
         // Choosing a move, now that the game will say which menu is up.
         if (battle && battle.menu === "move") {
-          const want = bestMove(fighter);
+          const want = bestMove(fighter, fight && fight.foe);
           if (want) {
             const step = cursorStep(battle.cursor, want.index);
             if (step) {
@@ -1023,6 +1112,10 @@ export function runner(policy, route = null, world = null) {
         return { keys: tapping(ticks) ? BTN.A : 0 };
       }
 
+      if (ballless > 60) {
+        return { keys: 0, done: true, final: true, reason: "No Poké Balls left to throw." };
+      }
+
       // The party order comes first, before walking anywhere or fighting
       // anything. Only the Pokémon that fights earns experience, so a run that
       // starts grinding with the wrong one in front is a run that cannot
@@ -1039,12 +1132,25 @@ export function runner(policy, route = null, world = null) {
       // no place in its plan spent six minutes and four attempts.
       if (!placed && here && world.placesNear) {
         placed = true;
-        const near = world.placesNear(here.map);
-        const patchHere = world.grassPatch(here.map.mapGroup, here.map.mapNum, here);
+        const lives = (p) => !seeking || p.wild.some(([species]) => species === seeking);
+        // The nearest is the best of those that suit. Training is a matter of
+        // winning, so somewhere full of things ten levels up is passed over
+        // however close it is; catching goes where the species is.
+        const suits = (p) => (seeking ? 0 : mismatch(p.wild, mon.level, mon));
+        const near = world.placesNear(here, { code: state.code, avoid: closedTo(world, state) })
+          .filter(lives)
+          .map((p) => ({ ...p, cost: suits(p) * 100 + p.steps }))
+          .sort((a, b) => a.cost - b.cost);
+        const at = near.findIndex((p) => p.mapGroup === here.map.mapGroup && p.mapNum === here.map.mapNum);
+        if (seeking && !near.length) {
+          return { keys: 0, done: true, final: true, reason: `No ${SPECIES[seeking]} lives anywhere you can walk to from here.` };
+        }
+        // Standing in the right grass already is the best answer there is.
+        const patchHere = at === 0 && world.grassPatch(here.map.mapGroup, here.map.mapNum, here);
         const pick = near.length ? near[attempt % near.length] : null;
         if (pick && (attempt > 0 || !patchHere)) {
-          spot = world.grindSpot(pick.mapGroup, pick.mapNum);
-          travelled = !spot;
+          spot = pick.spot;
+          travelled = false;
         }
       }
 

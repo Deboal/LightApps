@@ -107,7 +107,7 @@ async function scenario({ name, monName, levels }) {
   const to = from + levels;
 
   const here = atlas.mapAt(party && machine.look().position.map.mapGroup, machine.look().position.map.mapNum);
-  const plans = [here, ...atlas.placesNear(machine.look().position.map).map((p) => atlas.mapAt(p.mapGroup, p.mapNum))]
+  const plans = [here, ...atlas.placesNear(machine.look().position, { code }).map((p) => atlas.mapAt(p.mapGroup, p.mapNum))]
     .filter(Boolean)
     .filter((m, i, all) => all.findIndex((o) => o.g === m.g && o.n === m.n) === i)
     .filter((m) => !!atlas.grindSpot(m.g, m.n));

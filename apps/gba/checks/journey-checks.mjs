@@ -10,6 +10,7 @@
 // Run: node apps/gba/checks/journey-checks.mjs
 
 import { drive } from "../src/drive.js";
+import { fakeRoutes } from "./fake-world.mjs";
 import { walkPath, throughBattle, goTo, healInside } from "../src/journey.js";
 import { BTN } from "../src/buttons.js";
 import { world } from "../src/world.js";
@@ -217,8 +218,7 @@ const steer = (battle, field, keys) => {
       at: (x, y) => x >= 1 && x <= 13 && y >= 1 && y <= 7 && !(y === 3 && x === 7),
       isGrass: () => false,
     }),
-    doorsOf: () => new Set(["7,8"]),
-    mapRoute: () => [],
+    ...fakeRoutes(() => atlas.gridOf()),
     // She is at (7,2) here, as in sixteen of the game's nineteen Centres. The
     // counter at (7,3) is solid, so the tile to stand on is (7,4) -- found by
     // searching down from her rather than by knowing the answer.
@@ -260,10 +260,8 @@ const steer = (battle, field, keys) => {
   const atlas = {
     covers: () => true,
     gridOf: () => grid,
-    doorsOf: () => new Set(),
-    mapRoute: () => [],
+    ...fakeRoutes(() => grid),
     centreInside: () => null,
-    nearestCentre: () => null,
     grassPatch: () => ({ seed: { x: 7, y: 7 }, tiles, has: (x, y) => tiles.has(`${x},${y}`) }),
   };
 
@@ -305,16 +303,11 @@ const steer = (battle, field, keys) => {
   const atlas = {
     covers: () => true,
     gridOf: () => ({ width: 15, height: 15, name: "F", at: () => true, isGrass: (x, y) => tiles.has(`${x},${y}`) }),
-    doorsOf: () => new Set(),
     // The two maps are joined by an edge, so a walk home is a thing that
     // exists. Returning no route would make the journey fail instantly and
     // the check would be measuring the toy rather than the runner.
-    mapRoute: (from, to) =>
-      from.mapGroup === to.mapGroup && from.mapNum === to.mapNum
-        ? []
-        : [{ from, to, via: { kind: "edge", dir: 0 } }],
+    ...fakeRoutes(() => atlas.gridOf()),
     centreInside: () => null,
-    nearestCentre: () => null,
     grassPatch: () => ({ seed: { x: 7, y: 7 }, tiles, has: (x, y) => tiles.has(`${x},${y}`) }),
   };
   const party = [{ name: "TEST", hp: 40, maxHp: 40, level: 5, record: { moves: [{ id: 52, pp: 20 }] } }];
@@ -656,8 +649,8 @@ function tinyWorld() {
       centres: [],
       layouts: [{ w: ROOM.w, h: ROOM.h, at: roomAt }, { w: STREET.w, h: STREET.h, at: streetAt }],
       maps: [
-        { g: 1, n: 1, name: "Room", l: 0, in: 1, w: [[3, 4, 1, 0], [4, 4, 1, 0], [5, 4, 1, 0]], c: [] },
-        { g: 2, n: 2, name: "Street", l: 1, w: [[4, 0, 0, 0]], c: [] },
+        { g: 1, n: 1, name: "Room", l: 0, in: 1, w: [[3, 4, 1, 0, 0], [4, 4, 1, 0, 0], [5, 4, 1, 0, 0]], c: [] },
+        { g: 2, n: 2, name: "Street", l: 1, w: [[4, 0, 0, 0, 5]], c: [] },
       ],
     },
     bytes

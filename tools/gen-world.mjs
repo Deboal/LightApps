@@ -36,25 +36,57 @@ const PRIMARY_COUNT = 640;
 const WATER = new Set([0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x22]);
 /** Tall grass, where the wild Pokémon are. */
 const GRASS = new Set([0x02, 0x03]);
+/** Tiles that throw you across a room. Solving those is a puzzle, not a walk. */
+const SPINNER = new Set([0x54, 0x55, 0x56, 0x57]);
+
+/** One-way ledges, by the direction you must be going. The tile itself is
+ *  solid; pressing into it from the right side carries you over it. */
+const LEDGE = { 0x3b: 0, 0x3a: 1, 0x39: 2, 0x38: 3 };
+
+/**
+ * What it takes to use a warp, by the tile it sits on.
+ *
+ * "Every warp is a door you step on" was wrong in both directions. An exit is
+ * three mats of which only the middle one is a warp tile, and an arrow mat
+ * does nothing until you press the way it points. 0-3 are a direction to
+ * press while standing there, 4 is "stepping on it is enough", 5 is a door
+ * (solid, walked up into), and 9 is a warp event on ordinary floor: inert.
+ */
+const WARP = {
+  0x65: 0, 0x64: 1, 0x63: 2, 0x62: 3, 0x6c: 3, 0x6d: 2, 0x6e: 3, 0x6f: 2,
+  0x60: 4, 0x61: 4, 0x66: 4, 0x67: 4, 0x68: 4, 0x6a: 4, 0x6b: 4, 0x71: 4, 0x69: 5,
+};
+
+/** Things standing on the map that a walk cannot get past. */
+const OBSTACLE = {
+  OBJ_EVENT_GFX_CUT_TREE: "tree", OBJ_EVENT_GFX_ROCK_SMASH_ROCK: "rock",
+  OBJ_EVENT_GFX_PUSHABLE_BOULDER: "boulder", OBJ_EVENT_GFX_SNORLAX: "snorlax",
+};
 
 const read = (p) => readFileSync(`${PRET}/${p}`);
 const readJson = (p) => JSON.parse(read(p).toString("utf8"));
 
+/**
+ * A tileset's behaviours, by the path the decompilation itself compiles in.
+ *
+ * This used to turn `gTileset_GenericBuilding2` into a folder name and shrug
+ * when the folder was not there, and a tileset with no behaviours reads as
+ * ordinary floor. That is how the stairs into the Underground Path became a
+ * patch of carpet, along with every other room drawn from a set whose name
+ * ends in a digit. A miss is an error now.
+ */
 const tilesetAttrs = (() => {
+  const headers = read("src/data/tilesets/headers.h").toString("utf8");
+  const files = read("src/data/tilesets/metatiles.h").toString("utf8");
   const cache = new Map();
   return (name) => {
-    if (!name) return null;
+    if (!name || name === "NULL") return null;
     if (cache.has(name)) return cache.get(name);
-    const slug = name.replace(/^gTileset_/, "").replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
-    let found = null;
-    for (const kind of ["primary", "secondary"]) {
-      try {
-        found = read(`data/tilesets/${kind}/${slug}/metatile_attributes.bin`);
-        break;
-      } catch {
-        // the other kind, or neither
-      }
-    }
+    const header = headers.match(new RegExp(`struct Tileset ${name}\\s*=\\s*\\{([^}]*)\\}`));
+    const symbol = header && header[1].match(/\.metatileAttributes\s*=\s*(\w+)/);
+    const file = symbol && files.match(new RegExp(`\\b${symbol[1]}\\[\\]\\s*=\\s*INCBIN_U(?:16|32)\\("([^"]+)"\\)`));
+    if (!file) throw new Error(`no metatile attributes for ${name}`);
+    const found = read(file[1]);
     cache.set(name, found);
     return found;
   };
@@ -66,6 +98,8 @@ const layoutsJson = readJson("data/layouts/layouts.json").layouts.filter(Boolean
 const layouts = [];
 const layoutIndex = new Map();
 const blobs = [];
+const heights = [];
+const behaviours = [];
 let offset = 0;
 const skipped = [];
 
@@ -96,21 +130,41 @@ for (const layout of layoutsJson) {
     return from.readUInt32LE(at * 4) & BEHAVIOR;
   };
 
+  const height4 = Buffer.alloc(Math.ceil(count / 2));
+  const seen = new Uint8Array(count);
+  const ledges = [];
   for (let i = 0; i < count; i++) {
     const cell = blocks.readUInt16LE(i * 2);
     const behaviour = behaviourOf(cell & METATILE);
-    const open = (cell & COLLISION) === 0 && !WATER.has(behaviour);
+    seen[i] = behaviour;
+    height4[i >> 1] |= (cell >> 12) << ((i & 1) * 4);
+    if (behaviour in LEDGE) ledges.push([i, LEDGE[behaviour]]);
+    const open = (cell & COLLISION) === 0 && !WATER.has(behaviour) && !SPINNER.has(behaviour) && !(behaviour in LEDGE);
     const grass = GRASS.has(behaviour);
     packed[i >> 2] |= ((open ? 1 : 0) | (grass ? 2 : 0)) << ((i & 3) * 2);
   }
 
   layoutIndex.set(layout.id, layouts.length);
-  layouts.push({ id: layout.id, w: width, h: height, at: offset });
+  layouts.push({ id: layout.id, w: width, h: height, at: offset, j: ledges });
+  heights.push(height4);
+  behaviours.push(seen);
   blobs.push(packed);
   offset += packed.length;
 }
 
-const bin = Buffer.concat(blobs);
+// Elevation follows the walkability, four bits a tile. Two floors of a cave can
+// be open side by side with no wall between them and no way across.
+let heightAt = offset;
+layouts.forEach((l, i) => { l.e = heightAt; heightAt += heights[i].length; });
+const bin = Buffer.concat([...blobs, ...heights]);
+
+/** The behaviour under a warp event, as a code from WARP. */
+const warpKind = (m, w) => {
+  const l = layoutIndex.get(m.json.layout);
+  if (l === undefined) return 9;
+  const code = WARP[behaviours[l][w.y * layouts[l].w + w.x]];
+  return code === undefined ? 9 : code;
+};
 
 // ---- maps: who is where, which doors lead where, which edges join ---------
 
@@ -134,13 +188,13 @@ for (const [group, name] of groups.group_order.entries()) {
 const DIRS = { down: 0, up: 1, left: 2, right: 3 };
 
 const out = {
-  version: 1,
+  version: 2,
   // Which cartridges these maps describe. FireRed and LeafGreen share them;
   // nothing else does, and a policy that walks Emerald with Kanto's walls
   // would be confidently, invisibly wrong.
   games: ["BPRE", "BPRG"],
   bin: { tiles: bin.length },
-  layouts: layouts.map((l) => ({ id: l.id, w: l.w, h: l.h, at: l.at })),
+  layouts: layouts.map((l) => ({ id: l.id, w: l.w, h: l.h, at: l.at, e: l.e, ...(l.j.length ? { j: l.j } : {}) })),
   maps: maps.map((m) => ({
     g: m.g,
     n: m.n,
@@ -153,7 +207,11 @@ const out = {
       w.y,
       mapIndex.has(w.dest_map) ? mapIndex.get(w.dest_map) : -1,
       Number(w.dest_warp_id) || 0,
+      warpKind(m, w),
     ]),
+    ...((o) => (o.length ? { o } : {}))((m.json.object_events || [])
+      .filter((e) => OBSTACLE[e.graphics_id])
+      .map((e) => [e.x, e.y, OBSTACLE[e.graphics_id]])),
     c: (m.json.connections || [])
       .filter((c) => DIRS[c.direction] !== undefined && mapIndex.has(c.map))
       .map((c) => [DIRS[c.direction], c.offset, mapIndex.get(c.map)]),
