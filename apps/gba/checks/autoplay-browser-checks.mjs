@@ -40,17 +40,20 @@ await page.addInitScript(([key]) => {
   }));
 }, [`sb-${ref}-auth-token`]);
 let asked = null;
+const asks = [];
 await page.route(`${SUPABASE_URL}/**`, async (route) => {
   const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
   if (route.request().method() === "OPTIONS") return route.fulfill({ status: 200, headers: cors });
   if (!route.request().url().includes("/functions/v1/gba-policy")) return route.fulfill({ status: 200, headers: cors, json: [] });
   asked = route.request().postDataJSON();
   const slot = asked.party.findIndex((m) => m.name === who);
-  // Exactly the shape the function deployed today answers with: no place.
-  return route.fulfill({ headers: cors, json: { policy: {
-    name: `Grind ${who}`, summary: "Stubbed.", task: "grind", slot,
-    stopAtLevel: asked.party[slot].level + Number(levels), fleeBelowHp: 0.3, stopBelowHp: 0.1,
-  } } });
+  asks.push(asked);
+  // The first plan is one that cannot be done, so the way round it -- told
+  // what failed, asked again, carried on -- is part of what is checked.
+  const steps = asks.length === 1
+    ? [{ do: "lead", slot, species: null, place: null, level: null }, { do: "catch", slot: null, species: "Mewtwo", place: null, level: null }]
+    : [{ do: "train", slot, species: null, place: null, level: asked.party[slot].level + Number(levels) }];
+  return route.fulfill({ headers: cors, json: { plan: { name: `Train ${who}`, summary: "Stubbed.", steps, cannot: asks.length === 1 ? "It cannot buy more Poké Balls for you." : null } } });
 });
 
 await page.goto(process.env.GBA_URL || "http://localhost:8199/gba/", { waitUntil: "domcontentloaded" });
@@ -68,8 +71,10 @@ if (SHOTS) await page.screenshot({ path: `${SHOTS}/before.png` });
 await page.getByRole("button", { name: "Auto", exact: true }).click();
 await page.getByLabel("What should it do?").fill(`Train ${who} up ${levels}`);
 await page.getByRole("button", { name: "Make a plan" }).click();
+await page.getByRole("button", { name: "Start", exact: true }).waitFor();
+if (SHOTS) await page.screenshot({ path: `${SHOTS}/plan.png` });
 await page.getByRole("button", { name: "Start", exact: true }).click();
-check("the sentence reached the planner with the party", !!asked && asked.party.length > 0, asked && `${asked.places.length} places offered`);
+check("the sentence reached the planner with the save's own facts", !!asked && asked.party[0].moves.length > 0 && asked.balls !== null && asked.places.some((p) => p.wild.length), asked && `${asked.places.length} places with wild Pokémon, ${asked.maps.length} maps, ${asked.balls} balls`);
 const began = Date.now();
 const ended = await page.waitForFunction(() => !document.querySelector("body").innerText.match(/battles[\s\S]*Stop/), null, { timeout: 150000, polling: 500 }).then(() => true, () => false);
 if (SHOTS) await page.screenshot({ path: `${SHOTS}/after.png` });
@@ -79,6 +84,7 @@ if (ended) {
   const said = await page.locator("text=/stopped:/").innerText().catch(() => "");
   check("because the level was reached", new RegExp(`${who} reached level`).test(said), said);
 }
+check("a dead end is asked about, with what went wrong", asks.length === 2 && /MEWTWO/.test(asks[1].failed.reason) && /first/.test(asks[1].failed.done), asks[1] && JSON.stringify(asks[1].failed));
 check("no page errors", errors.length === 0, errors.join("; "));
 await browser.close();
 process.exit(failures ? 1 : 0);

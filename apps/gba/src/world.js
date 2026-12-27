@@ -7,13 +7,14 @@
 // data into two files small enough to ship (about 28 KB over the wire, against
 // a bundle already four hundred), and this reads them.
 //
-// Three things are modelled and one deliberately is not. Walkability, tall
-// grass, and how maps join — by an edge you walk off or a door you step on.
-// Not modelled: ledges, which are one-way, and people, who move. So every
+// Walkability, elevation, tall grass, one-way ledges, trees and boulders, and
+// how maps join are modelled. People are not, because they move. So every
 // plan out of here is a proposal, and the thing walking it checks each step
 // against the player's actual tile. That split is the whole design; it is why
 // a wrong plan shows up as a step that did not happen rather than as a player
 // wedged against a hedge for an hour.
+
+import { wildOn } from "./wild.js";
 
 /** Which way you leave a map to reach the one connected on that side. */
 export const DIR = { DOWN: 0, UP: 1, LEFT: 2, RIGHT: 3 };
@@ -94,6 +95,209 @@ export function world(meta, tiles) {
     return made;
   };
 
+  // -- walking across the whole world ---------------------------------------
+  //
+  // This used to ask which maps touch. That is a different question from
+  // which can be walked between, and the difference was most of Kanto: from
+  // Route 6 it sent every trip north through Saffron, whose guards turn you
+  // back, and from any map split in two by a hedge it named an exit on the far
+  // side. Six of nine destinations failed before taking a step. So trips are
+  // searched over tiles instead, every map at once, through the doors.
+
+  const STEP = [[0, 1], [0, -1], [-1, 0], [1, 0]]; // DOWN, UP, LEFT, RIGHT
+  const bases = [];
+  let total = 0;
+  meta.maps.forEach((m) => {
+    const l = meta.layouts[m.l];
+    bases.push(total);
+    total += l ? l.w * l.h : 0;
+  });
+  const cells = new Map();
+  /** One map as the search needs it: open, height, ledges, exits, obstacles. */
+  const cellsOf = (index) => {
+    if (cells.has(index)) return cells.get(index);
+    const m = meta.maps[index];
+    const l = m && meta.layouts[m.l];
+    if (!l) { cells.set(index, null); return null; }
+    const ledge = new Map(l.j || []);
+    const warps = new Map();
+    m.w.forEach((w) => { if (w[2] >= 0 && w[4] !== 9) warps.set(w[1] * l.w + w[0], w); });
+    const things = new Map((m.o || []).map(([x, y, what]) => [y * l.w + x, what]));
+    const made = {
+      m, w: l.w, h: l.h, ledge, warps, things,
+      open: (i) => ((tiles[l.at + (i >> 2)] >> ((i & 3) * 2)) & OPEN) !== 0,
+      height: (i) => (l.e === undefined ? 0 : (tiles[l.e + (i >> 1)] >> ((i & 1) * 4)) & 15),
+    };
+    cells.set(index, made);
+    return made;
+  };
+  const mapOfNode = (node) => {
+    let lo = 0, hi = bases.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (bases[mid] <= node) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+  };
+
+  /**
+   * Search outwards from a tile, across every map that can be walked to.
+   *
+   * `done(index, x, y)` ends it. `blocked` is tiles a walk has been refused
+   * ("group/num:x,y"), `avoid` is whole maps not to enter. Returns the search
+   * itself, for `travel` to read a path out of or `reach` to read distances.
+   */
+  const search = (here, { blocked = null, avoid = null, done = null } = {}) => {
+    const start = indexOf(here.map.mapGroup, here.map.mapNum);
+    const first = start < 0 ? null : cellsOf(start);
+    if (!first) return null;
+    const came = new Int32Array(total).fill(-1);
+    const how = new Uint8Array(total); // direction + 1, or 8 + direction through an exit
+    const far = new Uint16Array(total);
+    const height = new Uint8Array(total);
+    const from = bases[start] + here.y * first.w + here.x;
+    came[from] = from;
+    height[from] = first.height(here.y * first.w + here.x);
+    const queue = [from];
+    let hit = -1;
+
+    for (let head = 0; head < queue.length; head++) {
+      const node = queue[head];
+      const index = mapOfNode(node);
+      const c = cellsOf(index);
+      const i = node - bases[index];
+      const x = i % c.w;
+      const y = (i / c.w) | 0;
+      if (done && done(index, x, y)) { hit = node; break; }
+
+      const visit = (toIndex, tx, ty, code, forced) => {
+        const t = cellsOf(toIndex);
+        if (!t || tx < 0 || ty < 0 || tx >= t.w || ty >= t.h) return false;
+        const j = ty * t.w + tx;
+        const next = bases[toIndex] + j;
+        if (came[next] !== -1) return false;
+        if (toIndex !== index && avoid && avoid.has(toIndex)) return false;
+        if (!forced && !t.open(j)) return false;
+        if (t.things.has(j)) return false;
+        if (blocked && blocked.has(`${t.m.g}/${t.m.n}:${tx},${ty}`)) return false;
+        // The game's rule: 0 joins anything, 15 is a bridge that keeps
+        // whatever height you came at, and otherwise heights must agree.
+        const up = t.height(j);
+        if (!forced && up !== 0 && up !== 15 && height[node] !== 0 && up !== height[node]) return false;
+        came[next] = node;
+        how[next] = code;
+        far[next] = far[node] + 1;
+        height[next] = up === 15 ? height[node] : up;
+        queue.push(next);
+        return true;
+      };
+
+      const warp = c.warps.get(i);
+      const through = (w) => {
+        const t = cellsOf(w[2]);
+        const out = t && t.m.w[w[3]];
+        if (!out) return;
+        // Coming out of a door puts you on the step below it.
+        visit(w[2], out[0], out[1] + (out[4] === 5 ? 1 : 0), 8 + (w[4] < 4 ? w[4] : 1), true);
+      };
+      // Landing on a ladder is not taking it: only a step onto one is, or every
+      // cave mouth sends the search straight back out of the cave.
+      if (warp && node !== from && how[node] < 8 && warp[4] === 4) { through(warp); continue; }
+      // A mat already stood on and pressed at to no effect is crossed off, and
+      // that has to hold while still standing on it.
+      if (warp && warp[4] < 4 && !(blocked && blocked.has(`${c.m.g}/${c.m.n}:${x},${y}`))) through(warp);
+
+      for (let d = 0; d < 4; d++) {
+        const nx = x + STEP[d][0];
+        const ny = y + STEP[d][1];
+        if (nx < 0 || ny < 0 || nx >= c.w || ny >= c.h) {
+          for (const [dir, shift, to] of c.m.c) {
+            if (dir !== d) continue;
+            const t = cellsOf(to);
+            if (!t) continue;
+            if (d === DIR.DOWN) visit(to, x - shift, 0, 8 + d, false);
+            else if (d === DIR.UP) visit(to, x - shift, t.h - 1, 8 + d, false);
+            else if (d === DIR.LEFT) visit(to, t.w - 1, y - shift, 8 + d, false);
+            else visit(to, 0, y - shift, 8 + d, false);
+          }
+          continue;
+        }
+        const j = ny * c.w + nx;
+        const door = c.warps.get(j);
+        if (door && door[4] === 5) {
+          if (d === DIR.UP && !(blocked && blocked.has(`${c.m.g}/${c.m.n}:${nx},${ny}`))) through(door);
+          continue;
+        }
+        if (c.ledge.get(j) === d) { visit(index, nx + STEP[d][0], ny + STEP[d][1], 1 + d, false); continue; }
+        visit(index, nx, ny, 1 + d, false);
+      }
+    }
+    return { came, how, far, from, hit };
+  };
+
+  /**
+   * The next leg of a trip: tiles to walk on this map, then how to leave it.
+   *
+   * One leg rather than the whole trip because the honest starting point for
+   * the next one is wherever this one really ends. `targets` are positions; one
+   * with no `x` means anywhere on that map. `press` is the direction that
+   * takes the exit, `steps` is how far the whole trip is.
+   */
+  const travel = (here, targets, options = {}) => {
+    const wanted = new Map();
+    for (const t of [].concat(targets)) {
+      const index = indexOf(t.mapGroup, t.mapNum);
+      if (index >= 0) wanted.set(t.x === undefined ? `${index}` : `${index}:${t.x},${t.y}`, t);
+    }
+    const found = search(here, {
+      ...options,
+      done: (index, x, y) => wanted.has(`${index}:${x},${y}`) || wanted.has(`${index}`),
+    });
+    if (!found || found.hit < 0) return null;
+    const start = indexOf(here.map.mapGroup, here.map.mapNum);
+    const end = mapOfNode(found.hit);
+    const w = cellsOf(end).w;
+    const at = found.hit - bases[end];
+    const target = wanted.get(`${end}:${at % w},${(at / w) | 0}`) || wanted.get(`${end}`);
+    const nodes = [];
+    for (let n = found.hit; n !== found.from; n = found.came[n]) nodes.push(n);
+    nodes.reverse();
+    const legs = [];
+    let press = null;
+    let to = null;
+    for (const n of nodes) {
+      if (found.how[n] >= 8) { press = found.how[n] - 8; to = place(mapOfNode(n)); break; }
+      const i = n - bases[start];
+      legs.push({ x: i % cellsOf(start).w, y: (i / cellsOf(start).w) | 0 });
+    }
+    return { tiles: legs, press, to, steps: nodes.length, target };
+  };
+
+  /** Steps from a position to every map that can be walked to, by map index,
+   *  and to that map's nearest grass. */
+  const reach = (here, options = {}) => {
+    const found = search(here, options);
+    const out = new Map();
+    if (!found) return out;
+    meta.maps.forEach((m, index) => {
+      const c = cellsOf(index);
+      if (!c) return;
+      const grid = gridOf(m.g, m.n);
+      let steps = -1;
+      let grass = -1;
+      let count = 0;
+      for (let i = 0; i < c.w * c.h; i++) {
+        const n = bases[index] + i;
+        if (found.came[n] === -1) continue;
+        const d = found.far[n];
+        if (steps < 0 || d < steps) steps = d;
+        if (grid.isGrass(i % c.w, (i / c.w) | 0)) { count++; if (grass < 0 || d < grass) grass = d; }
+      }
+      if (steps >= 0) out.set(index, { steps, grass, tiles: count });
+    });
+    return out;
+  };
+
   const mapAt = (mapGroup, mapNum) => {
     const index = indexOf(mapGroup, mapNum);
     return index < 0 ? null : meta.maps[index];
@@ -101,97 +305,6 @@ export function world(meta, tiles) {
   const place = (index) => {
     const m = meta.maps[index];
     return m ? { mapGroup: m.g, mapNum: m.n, name: m.name } : null;
-  };
-
-  /**
-   * How to get from one map to another, as a list of hops.
-   *
-   * Breadth-first over the map graph, where an edge is either a connection —
-   * walk off that side — or a warp, which is a door to stand on. Tiles are
-   * deliberately not planned here: each hop is planned from where the player
-   * actually lands, because the honest answer to "did the walk go as
-   * expected" is only available after walking it.
-   */
-  const mapRoute = (fromMap, toMap) => {
-    const start = indexOf(fromMap.mapGroup, fromMap.mapNum);
-    const goal = indexOf(toMap.mapGroup, toMap.mapNum);
-    if (start < 0 || goal < 0) return null;
-    if (start === goal) return [];
-
-    const came = new Map([[start, null]]);
-    const queue = [start];
-    for (let head = 0; head < queue.length; head++) {
-      const at = queue[head];
-      if (at === goal) break;
-      for (const step of exitsOf(at)) {
-        if (came.has(step.to)) continue;
-        came.set(step.to, { from: at, step });
-        queue.push(step.to);
-      }
-    }
-    if (!came.has(goal)) return null;
-
-    const hops = [];
-    for (let at = goal; came.get(at); at = came.get(at).from) {
-      const { from, step } = came.get(at);
-      hops.push({ from: place(from), to: place(at), via: step.via });
-    }
-    return hops.reverse();
-  };
-
-  const exitsOf = (index) => {
-    const map = meta.maps[index];
-    const out = [];
-    for (const [dir, , to] of map.c) out.push({ to, via: { kind: "edge", dir } });
-    for (const [x, y, to] of map.w) {
-      if (to >= 0) out.push({ to, via: { kind: "warp", x, y } });
-    }
-    return out;
-  };
-
-  /** Every warp tile on a map, which the walker treats as a wall unless it is
-   *  the one being aimed at — a path across town otherwise routes through
-   *  somebody's front door and the next plan starts in their kitchen. */
-  const doorsOf = (mapGroup, mapNum) => {
-    const map = mapAt(mapGroup, mapNum);
-    return new Set((map ? map.w : []).map(([x, y]) => `${x},${y}`));
-  };
-
-  /**
-   * Every warp on one map that leads to another, not just the first.
-   *
-   * A Pokémon Center's exit is three mats side by side, and they are not
-   * interchangeable: on a real cartridge only the middle one opens, and only
-   * to a press south while standing on it. Whether that is the game's rule or
-   * this atlas having two tiles wrong does not matter to a walk -- what
-   * matters is that aiming at one warp and finding it inert used to be the end
-   * of the trip. With all of them in hand the walker can try the next one.
-   */
-  const warpsTo = (mapGroup, mapNum, toMap) => {
-    const map = mapAt(mapGroup, mapNum);
-    const goal = indexOf(toMap.mapGroup, toMap.mapNum);
-    if (!map || goal < 0) return [];
-    return map.w.filter(([, , to]) => to === goal).map(([x, y]) => ({ x, y }));
-  };
-
-  /** The Pokémon Center nearest a place, by hops rather than by distance. */
-  const nearestCentre = (from) => {
-    const start = indexOf(from.mapGroup, from.mapNum);
-    if (start < 0) return null;
-    let best = null;
-    for (const centre of meta.centres) {
-      const outside = place(centre.outside);
-      const hops = mapRoute(from, outside);
-      if (!hops) continue;
-      if (!best || hops.length < best.hops.length) {
-        best = {
-          hops,
-          door: { ...outside, x: centre.door[0], y: centre.door[1] },
-          inside: place(centre.map),
-        };
-      }
-    }
-    return best;
   };
 
   /**
@@ -259,48 +372,80 @@ export function world(meta, tiles) {
   };
 
   /**
-   * Places with tall grass the player could walk to, nearest first.
+   * Places with wild Pokémon the player can really walk to, nearest first.
    *
-   * This is what gets handed to the model when it is asked where to grind.
-   * Without it the choice is made on whatever the model remembers about the
-   * games, which is not the same thing as what is next door to the player --
-   * and the walk to a Pokémon Center is the other half of the decision, so
-   * each place carries how far its own nearest Centre is.
+   * Every one carries a tile to stand on that the walk can reach. The middle
+   * of a map's biggest patch is no use if that patch is across a river, and on
+   * Route 4 it is: the good grass is past a ledge that only goes one way.
+   *
+   * `centre` is the walk from there to the nearest Pokémon Center, which is
+   * the other half of whether somewhere is worth training. Somewhere with no
+   * way to one is somewhere a run cannot recover from, so it is left out.
    */
-  const placesNear = (from, { within = 3, limit = 12 } = {}) => {
-    const start = indexOf(from.mapGroup, from.mapNum);
-    if (start < 0) return [];
-    const seen = new Map([[start, 0]]);
-    const queue = [start];
-    for (let head = 0; head < queue.length; head++) {
-      const at = queue[head];
-      const depth = seen.get(at);
-      if (depth >= within) continue;
-      for (const step of exitsOf(at)) {
-        if (seen.has(step.to)) continue;
-        seen.set(step.to, depth + 1);
-        queue.push(step.to);
-      }
-    }
+  const placesNear = (here, { code = null, avoid = null, limit = 40 } = {}) => {
+    const found = search(here, { avoid });
+    if (!found) return [];
+    const inCentre = new Set(meta.centres.map((c) => c.map));
     const out = [];
-    for (const [index, hops] of seen) {
-      const m = meta.maps[index];
-      if (m.in) continue; // no wild grass indoors
-      const grass = grassOn(m.g, m.n);
-      if (grass.length < 8) continue; // a stray tile is not a place to grind
-      const centre = nearestCentre({ mapGroup: m.g, mapNum: m.n });
+    meta.maps.forEach((m, index) => {
+      const c = cellsOf(index);
+      if (!c || m.in) return;
+      const grid = gridOf(m.g, m.n);
+      const wild = code ? wildOn(code, m.g, m.n) : [];
+      const got = [];
+      const any = [];
+      for (let i = 0; i < c.w * c.h; i++) {
+        if (found.came[bases[index] + i] === -1) continue;
+        const x = i % c.w;
+        const y = (i / c.w) | 0;
+        if (grid.isGrass(x, y)) got.push([x, y, found.far[bases[index] + i]]);
+        else if (wild.length && !c.warps.has(i)) any.push([x, y, found.far[bases[index] + i]]);
+      }
+      // A cave has no grass and wild Pokémon on every floor tile, but a town
+      // with Surf encounters does not count, hence "no grass on it at all".
+      const cave = !got.length && wild.length > 0 && grassOn(m.g, m.n).length === 0;
+      const tiles = cave ? any : got;
+      if (tiles.length < 8) return;
+      const near = Math.min(...tiles.map((t) => t[2]));
+      const has = new Set(tiles.map((t) => `${t[0]},${t[1]}`));
+      let best = null;
+      for (const [x, y, d] of tiles) {
+        // Room to walk, and not the far end of the route to get it.
+        let room = 0;
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (has.has(`${x + dx},${y + dy}`)) room++;
+        const score = room - (d - near) / 8;
+        if (!best || score > best.score) best = { x, y, score };
+      }
       out.push({
-        name: m.name,
-        mapGroup: m.g,
-        mapNum: m.n,
-        hops,
-        tiles: grass.length,
-        centre: centre ? centre.hops.length : null,
+        name: m.name, mapGroup: m.g, mapNum: m.n, steps: near, tiles: tiles.length, cave, wild,
+        spot: { mapGroup: m.g, mapNum: m.n, x: best.x, y: best.y },
       });
-    }
-    // Somewhere with no reachable Centre is somewhere a run cannot recover
-    // from, so it is not offered.
-    return out.filter((p) => p.centre !== null).sort((a, b) => a.hops - b.hops).slice(0, limit);
+    });
+    return out
+      .sort((a, b) => a.steps - b.steps)
+      .slice(0, limit)
+      .map((p) => {
+        const from = { x: p.spot.x, y: p.spot.y, map: p.spot };
+        const to = search(from, { avoid, done: (index) => inCentre.has(index) });
+        return { ...p, centre: to && to.hit >= 0 ? to.far[to.hit] : null };
+      })
+      .filter((p) => p.centre !== null);
+  };
+
+  /** Names of every map that can be walked to, with how far each is. */
+  const mapsNear = (here, options = {}) =>
+    [...reach(here, options)]
+      .map(([index, r]) => ({ ...place(index), steps: r.steps }))
+      .sort((a, b) => a.steps - b.steps);
+
+  /** Where to stop when somebody says a place: a town means outside its
+   *  Pokémon Center, and anywhere else means anywhere on it. */
+  const standAt = (name) => {
+    const plain = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const index = meta.maps.findIndex((m) => plain(m.name) === plain(name));
+    if (index < 0) return null;
+    const centre = meta.centres.find((c) => c.outside === index);
+    return centre ? { ...place(index), x: centre.door[0], y: centre.door[1] + 1 } : place(index);
   };
 
   /** The tile to stand on to grind a named map: the middle of its largest
@@ -323,7 +468,7 @@ export function world(meta, tiles) {
   };
 
   return {
-    meta, covers, mapAt, gridOf, mapRoute, doorsOf, warpsTo, nearestCentre,
+    meta, covers, mapAt, gridOf, travel, reach, mapsNear, standAt,
     grassOn, place, indexOf, placesNear, grindSpot, grassPatch, centreInside,
   };
 }

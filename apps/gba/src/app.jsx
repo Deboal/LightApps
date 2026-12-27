@@ -6,8 +6,8 @@ import * as game from "./game.js";
 import * as cloud from "./cloud.js";
 import { makeStates } from "./states.js";
 import { BTN, DPAD } from "./buttons.js";
-import { runner, previewOf } from "./policy.js";
-import { recovery } from "./recovery.js";
+import { planRunner, problemsWith, stepText } from "./plan.js";
+import { situation } from "./situation.js";
 import { loadWorld } from "./world.js";
 import * as route from "./route.js";
 import * as autopilot from "./autopilot.js";
@@ -1099,25 +1099,11 @@ function AutoBar({ recording, auto, onMarkNurse, onRecorded, onCancel, onStop, o
             </span>
           )}
           <span style={{ color: "var(--dim)", overflow: "hidden", textOverflow: "ellipsis" }}>
-            {auto.phase === "battle"
-              ? "fighting"
-              : auto.mode === "journey"
-                ? auto.trip === "travel"
-                  ? "→ the grass"
-                  : `→ Centre (${auto.healBecause || "hurt"})`
-                : auto.mode === "toNurse"
-                  ? "→ Pokémon Center"
-                  : auto.mode === "atNurse"
-                    ? "being healed"
-                    : auto.mode === "back"
-                      ? "→ back to the grass"
-                      : "looking for a fight"}
+            {auto.labels && auto.labels.length > 1 ? `${Math.min(auto.index + 1, auto.labels.length)}/${auto.labels.length} · ` : ""}
+            {doing(auto)}
             {" · "}
             {auto.battles} battles
             {auto.heals ? ` · ${auto.heals} heals` : ""}
-            {auto.confined
-              ? ` · ${auto.confined.tiles}-tile patch`
-              : " · roaming (no patch)"}
             {auto.mon ? ` · ${auto.mon.name} Lv ${auto.mon.level} ${auto.mon.hp}/${auto.mon.maxHp}` : ""}
           </span>
           <span style={{ flex: 1 }} />
@@ -1133,6 +1119,43 @@ function AutoBar({ recording, auto, onMarkNurse, onRecorded, onCancel, onStop, o
   );
 }
 
+/** What the run is doing this second, in a few words. */
+function doing(auto) {
+  if (auto.thinking) return "asking for a way round";
+  if (auto.phase === "battle") return "fighting";
+  if (auto.mode === "journey") {
+    if (auto.trip === "travel") return "walking to the grass";
+    if (auto.trip === "order" || auto.trip === "lead") return "changing the party order";
+    if (auto.trip === "go") return "walking there";
+    return `going to a Pokémon Center${auto.healBecause ? ` — ${auto.healBecause}` : ""}`;
+  }
+  if (auto.mode === "toNurse") return "walking to the Pokémon Center";
+  if (auto.mode === "atNurse") return "being healed";
+  if (auto.mode === "back") return "walking back to the grass";
+  return "looking for a fight";
+}
+
+/** The plan as a list, ticked off as it goes. */
+function Steps({ labels, index = -1, done = false }) {
+  if (!labels || !labels.length) return null;
+  return (
+    <ol style={{ margin: "10px 0 0", padding: 0, listStyle: "none", fontSize: 13, lineHeight: 1.7 }}>
+      {labels.map((label, i) => {
+        const past = done || i < index;
+        const now = !done && i === index;
+        return (
+          <li key={i} style={{ display: "flex", gap: 8, color: past ? "var(--dim)" : "inherit", fontWeight: now ? 600 : 400 }}>
+            <span aria-hidden style={{ width: 14, color: past || now ? "var(--accent)" : "var(--dim)" }}>
+              {past ? "✓" : now ? "▸" : "·"}
+            </span>
+            <span>{label}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 // The AI player.
 //
 // The shape of this screen is the whole safety argument. A sentence goes up
@@ -1141,7 +1164,7 @@ function AutoBar({ recording, auto, onMarkNurse, onRecorded, onCancel, onStop, o
 // model is not in the loop after that -- the emulator runs the plan locally,
 // so the only thing that can happen while nobody is watching is the thing on
 // screen here.
-function AutoPanel({ party, atlas, position, auto, route: healRoute, recording, onRecord, onRecorded, onMarkNurse, onForget, onStart, onStop, onClose, blocked }) {
+function AutoPanel({ party, atlas, observe, auto, route: healRoute, recording, onRecord, onRecorded, onMarkNurse, onForget, onStart, onStop, onClose, blocked }) {
   const [prompt, setPrompt] = useState("");
   const [plan, setPlan] = useState(null);
   const [thinking, setThinking] = useState(false);
@@ -1156,14 +1179,13 @@ function AutoPanel({ party, atlas, position, auto, route: healRoute, recording, 
     setError("");
     setPlan(null);
     try {
-      // Where it could go, worked out here rather than remembered by the
-      // model: which routes are next door to *this* player, how much grass
-      // each has, and how far each is from a Pokémon Center.
-      const places =
-        atlas && position
-          ? atlas.placesNear(position.map).map((p) => ({ name: p.name, hops: p.hops, centre: p.centre, grass: p.tiles }))
-          : [];
-      const made = await autopilot.compile(said, party, places);
+      // Everything about this save that could change the plan, read off the
+      // cartridge rather than left to what the model remembers of the games.
+      const state = observe();
+      const made = await autopilot.compile(said, situation(state, atlas));
+      const wrong = made.steps && made.steps.length ? problemsWith(made, { party: state.party, world: atlas }) : [];
+      if (wrong.length) throw new Error(`That came back as a plan that cannot work: ${wrong.join("; ")}. Try saying it another way.`);
+      made.labels = (made.steps || []).map((step) => stepText(step, state.party));
       // Keep the sentence with the plan. A run that stops is usually resumed,
       // and retyping what you already said is not a thing to make someone do.
       made.asked = said;
@@ -1176,19 +1198,15 @@ function AutoPanel({ party, atlas, position, auto, route: healRoute, recording, 
   };
 
   const mon = auto && auto.mon;
-  const preview = plan && party ? previewOf(plan, party) : null;
 
   return (
     <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.7)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, zIndex: 10 }}>
       <div style={{ ...panel, padding: 20, maxWidth: 420, width: "100%" }}>
         <h2 style={{ margin: "0 0 4px", fontSize: 18 }}>Play it for me</h2>
         <p style={{ color: "var(--dim)", fontSize: 13, margin: "0 0 16px", lineHeight: 1.5 }}>
-          Say what you want done. It comes back as a plan you approve before
-          anything moves — after that the emulator runs it on its own, reading
-          the game's memory rather than the screen, at eight times speed —
-          change that while it runs and it keeps the speed you chose. It stays
-          within a few tiles of where you start it, so put it in the grass.
-          Touching the controls takes it straight back.
+          Say what you want done, in your own words. It can walk places, heal,
+          reorder your party, train and catch. You see the plan before anything
+          moves, and touching the controls takes the game straight back.
         </p>
 
         {/* Recording the way to a Pokémon Center.
@@ -1326,22 +1344,11 @@ function AutoPanel({ party, atlas, position, auto, route: healRoute, recording, 
             <p style={{ color: "var(--dim)", fontSize: 13, margin: "6px 0 14px", lineHeight: 1.5 }}>
               {auto.policy.summary}
             </p>
+            <div style={{ margin: "-6px 0 14px" }}><Steps labels={auto.labels} index={auto.index} /></div>
             <div style={{ ...panel, padding: 12, fontSize: 13, lineHeight: 1.8 }}>
               <div>
                 <span style={{ color: "var(--dim)" }}>Doing</span>{" "}
-                {auto.phase === "battle"
-                  ? "fighting"
-                  : auto.mode === "journey"
-                    ? auto.trip === "travel"
-                      ? "walking to where this is meant to happen"
-                      : `on the round trip to a Pokémon Center — ${auto.healBecause || "hurt"}`
-                    : auto.mode === "toNurse"
-                      ? "walking to the Pokémon Center"
-                      : auto.mode === "atNurse"
-                        ? "being healed"
-                        : auto.mode === "back"
-                          ? "walking back to the grass"
-                          : "looking for a fight"}
+                {doing(auto)}
               </div>
               <div>
                 <span style={{ color: "var(--dim)" }}>Battles</span> {auto.battles}
@@ -1358,16 +1365,6 @@ function AutoPanel({ party, atlas, position, auto, route: healRoute, recording, 
                   <span style={{ color: "var(--dim)" }}> · leaves below {auto.worstHit * 3} HP</span>
                 </div>
               )}
-              <div>
-                <span style={{ color: "var(--dim)" }}>Staying in</span>{" "}
-                {auto.confined ? (
-                  `a ${auto.confined.tiles}-tile patch of grass`
-                ) : (
-                  <span style={{ color: "var(--accent2)" }}>
-                    nothing — no grass patch here, so it is wandering on a leash
-                  </span>
-                )}
-              </div>
               {mon && (
                 <div>
                   <span style={{ color: "var(--dim)" }}>{mon.name}</span> Lv {mon.level} ·{" "}
@@ -1389,6 +1386,7 @@ function AutoPanel({ party, atlas, position, auto, route: healRoute, recording, 
                 <p style={{ fontSize: 13, lineHeight: 1.5, margin: 0 }}>
                   <strong>{auto.policy.name}</strong> stopped: {auto.done}
                 </p>
+                {auto.labels && auto.labels.length > 1 && <Steps labels={auto.labels} index={auto.index} done={auto.ok} />}
                 {/* Choices it made that cannot be taken back, so they are never
                     a surprise found later on a summary screen. */}
                 {auto.notes && auto.notes.length > 0 && (
@@ -1440,7 +1438,7 @@ function AutoPanel({ party, atlas, position, auto, route: healRoute, recording, 
               <input
                 value={prompt}
                 onChange={(event) => setPrompt(event.target.value)}
-                placeholder="Grind Pikachu to level 30"
+                placeholder="Catch a Meowth, then train Pikachu to 38"
                 aria-label="What should it do?"
                 style={{ ...panel, width: "100%", padding: "12px", fontSize: 15, color: "inherit", boxSizing: "border-box" }}
               />
@@ -1462,38 +1460,22 @@ function AutoPanel({ party, atlas, position, auto, route: healRoute, recording, 
               <div style={{ ...panel, padding: 14, marginTop: 14 }}>
                 <div style={{ fontSize: 15, fontWeight: 600 }}>{plan.name}</div>
                 <p style={{ fontSize: 13, lineHeight: 1.5, margin: "6px 0 0" }}>{plan.summary}</p>
-                {/* The move it will actually use, named before anything
-                    starts. A is the only button it presses in a battle and A
-                    picks the first move, so a status move in slot one means a
-                    night of Growl. Better to see that here than find it. */}
-                {preview && preview.move && (
-                  <p
-                    style={{
-                      fontSize: 13,
-                      lineHeight: 1.5,
-                      margin: "10px 0 0",
-                      color: preview.power === 0 ? "var(--accent2)" : "inherit",
-                    }}
-                  >
-                    It will use <strong>{preview.move}</strong> — {preview.pp} PP left
-                    {preview.power === 0
-                      ? ", and nothing in this moveset does damage."
-                      : `, ${preview.power} power.`}
-                  </p>
+                <Steps labels={plan.labels} />
+                {/* What was asked for and will not happen, said before it is
+                    agreed to. The old planner had no way to say this and
+                    turned everything into a grind instead. */}
+                {plan.cannot && (
+                  <p style={{ color: "var(--accent2)", fontSize: 13, lineHeight: 1.5, margin: "10px 0 0" }}>{plan.cannot}</p>
                 )}
-                <p style={{ color: "var(--dim)", fontSize: 12, lineHeight: 1.6, margin: "10px 0 0" }}>
-                  It uses the strongest move with PP left. It cannot use items or
-                  switch Pokémon{healRoute ? ", but it can walk to a Pokémon Center and back" : ", and cannot heal"}. It runs from a battle below{" "}
-                  {Math.round(plan.fleeBelowHp * 100)}% HP and stops altogether below{" "}
-                  {Math.round(plan.stopBelowHp * 100)}%.
-                </p>
-                <Button
-                  onClick={() => onStart(plan)}
-                  tone="accent"
-                  style={{ width: "100%", padding: 12, marginTop: 12 }}
-                >
-                  Start
-                </Button>
+                {plan.steps.length > 0 && (
+                  <Button
+                    onClick={() => onStart(plan)}
+                    tone="accent"
+                    style={{ width: "100%", padding: 12, marginTop: 12 }}
+                  >
+                    Start
+                  </Button>
+                )}
               </div>
             )}
 
@@ -2219,92 +2201,47 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
     saveRoute(code, romSha, null);
   }, [code, romSha]);
 
+  // `again` is set when this plan replaces one that got stuck, and carries
+  // over what the player should still be told about the first.
   const startAuto = useCallback(
-    (policy) => {
-      // The model names a map; the app works out which tile on it. Deciding
-      // "Route 6" is a judgement worth asking for, and picking the middle of
-      // its largest patch of grass is arithmetic that should never have been
-      // a model's job.
-      const atlasNow = atlasRef.current;
-      const spot =
-        atlasNow && policy.spotMap
-          ? (() => {
-              const place = atlasNow.meta.maps.find((m) => m.name === policy.spotMap);
-              return place ? atlasNow.grindSpot(place.g, place.n) : null;
-            })()
-          : null;
-      const withSpot = spot ? { ...policy, spot } : policy;
-      autoRef.current = {
-        run: runner(withSpot, routeRef.current, atlasNow),
-        frame: 0, code, slot: policy.slot || 0, mon: null,
-        // Kept so a stop can be picked back up without asking again.
-        policy: withSpot, atlas: atlasNow, recovery: recovery(), stops: [], recovering: 0,
-        // The one being trained, by identity rather than by slot: putting it
-        // in front reorders the party, so the slot it started in belongs to
-        // somebody else by the time anything goes wrong.
-        want: null,
+    (plan, again = null) => {
+      const party = game.partyOf(game.ewram(core), code);
+      // The save state a step can be put back to. One is enough: a finished
+      // step is never undone.
+      let mark = null;
+      const io = {
+        mark: () => { mark = readTransfer(core, core.gba_read_state()); },
+        rewind: () => {
+          if (!mark) return;
+          const ptr = intoWasm(core, mark);
+          core.gba_write_state(ptr, mark.length);
+          core.gba_free(ptr, mark.length);
+        },
       };
-      setAuto({ policy: withSpot, asked: policy.asked, running: true, phase: "seek", mode: "grind", battles: 0, mon: null, done: null, stops: [] });
-      autoResume.current = baseSpeed.current;
+      const atlasNow = atlasRef.current;
+      const asked = plan.asked || (again && again.asked) || "";
+      const labels = plan.steps.map((step) => stepText(step, party));
+      autoRef.current = {
+        run: planRunner(plan, { world: atlasNow, route: routeRef.current, io }),
+        frame: 0, code, mon: null, atlas: atlasNow, asked, labels,
+        replans: again ? again.replans : 0,
+        stops: again ? again.stops : [],
+        notes: again ? again.notes : [],
+      };
+      const policy = { ...plan, asked, labels };
+      setAuto({ policy, asked, labels, index: 0, running: true, phase: "seek", mode: "grind", battles: 0, mon: null, done: null, stops: autoRef.current.stops, notes: autoRef.current.notes });
+      if (!again) autoResume.current = baseSpeed.current;
       baseSpeed.current = 8;
       applySpeed();
       setAutoOpen(false);
     },
-    [code, applySpeed]
-  );
-
-  /**
-   * Pick a stopped run back up.
-   *
-   * The headless runner has done this since it was written and the app never
-   * did, which is most of why the two behaved so differently: in a tab, one
-   * bad minute ended the night. What it does is deliberately dumb -- let go of
-   * everything, press B for a couple of seconds to close whatever is open, and
-   * hand a *fresh* runner the same plan. Fresh because the runner's counters
-   * are the evidence a stop is judged against, and carrying "it has not moved
-   * in ninety seconds" into the next attempt judges the new one on the old
-   * one's trouble.
-   *
-   * The target is found again by name. It is not in the slot it started in --
-   * the first thing a run does is put it in front, which reorders the party.
-   */
-  const recoverAuto = useCallback(
-    (stop) => {
-      const last = autoRef.current;
-      if (!last) return false;
-
-      // The judgement is shared with `play.mjs` rather than written again
-      // here. Written twice is how the tab ended the night on a stop the
-      // command line would have picked back up.
-      const party = game.partyOf(game.ewram(core), last.code);
-      const next = last.recovery.after(stop, { party, want: last.want, fallbackSlot: last.slot });
-      if (next.action !== "retry") return false;
-      const { reason, slot } = next;
-
-      last.stops = [...last.stops, reason];
-      last.notes = [...(last.notes || []), ...last.run.notes];
-      // `attempt` moves a retry to different ground: the same plan from the
-      // same tile fails the same way, because the emulator is deterministic.
-      last.run = runner({ ...last.policy, slot, attempt: next.attempt }, routeRef.current, last.atlas);
-      last.frame = 0;
-      last.slot = slot;
-      // Two seconds of B, tapped rather than held: B closes a menu on the way
-      // down, and a held B is one press. Nothing else is pressed, because A in
-      // the overworld talks to whoever is standing there.
-      last.recovering = 120;
-      keysRef.current = 0;
-      setAuto((prev) =>
-        prev ? { ...prev, done: null, running: true, stops: [...(prev.stops || []), reason] } : prev
-      );
-      return true;
-    },
-    [core]
+    [core, code, applySpeed]
   );
 
   const stopAuto = useCallback(
-    (reason) => {
-      if (!autoRef.current) return;
+    (reason, ok = false) => {
       const last = autoRef.current;
+      if (!last) return;
       autoRef.current = null;
       // Let go of the buttons. A run that ends mid-tap with A still down would
       // hand the game back holding a button nobody is pressing.
@@ -2313,11 +2250,51 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
       applySpeed();
       setAuto((prev) =>
         prev
-          ? { ...prev, running: false, phase: last.run.phase, mode: last.run.mode, battles: last.run.battles, mon: last.mon, done: reason || "Stopped.", stops: last.stops || [], notes: [...(last.notes || []), ...last.run.notes] }
+          ? { ...prev, running: false, thinking: false, ok, phase: last.run.phase, mode: last.run.mode, battles: last.run.battles, index: last.run.index, mon: last.mon, done: reason || "Stopped.", stops: [...last.stops, ...last.run.stops], notes: [...last.notes, ...last.run.notes] }
           : prev
       );
     },
     [applySpeed]
+  );
+
+  /**
+   * A step has failed every way it can be tried from here, so ask for a way
+   * round. This is the only time the model is consulted mid-run, and twice is
+   * the most: a third plan for the same wall is not a new idea.
+   *
+   * The run stays in `autoRef` while the question is out, marked as waiting,
+   * so that Stop, the controls and a link session all still end it.
+   */
+  const replan = useCallback(
+    async (out) => {
+      const last = autoRef.current;
+      if (!last || last.replans >= 2 || !last.asked || out.reason.startsWith("Every Pokémon")) return false;
+      last.waiting = true;
+      setAuto((prev) => (prev ? { ...prev, thinking: true } : prev));
+      const failed = {
+        done: last.labels.slice(0, last.run.index).join("; "),
+        step: last.labels[last.run.index],
+        reason: out.reason,
+      };
+      try {
+        const state = game.readState(core, last.code);
+        const plan = await autopilot.compile(last.asked, situation(state, last.atlas), failed);
+        if (autoRef.current !== last) return true; // taken back while asking
+        const wrong = plan.steps && plan.steps.length ? problemsWith(plan, { party: state.party, world: last.atlas }) : ["no way round it"];
+        if (wrong.length) { stopAuto(plan.cannot ? `${out.reason} ${plan.cannot}` : out.reason); return true; }
+        startAuto(plan, {
+          asked: last.asked, replans: last.replans + 1,
+          stops: [...last.stops, ...last.run.stops, out.reason],
+          notes: [...last.notes, ...last.run.notes],
+        });
+      } catch {
+        // Offline, signed out, or the service is down. The reason the step
+        // failed is still the useful thing to say.
+        if (autoRef.current === last) stopAuto(out.reason);
+      }
+      return true;
+    },
+    [core, startAuto, stopAuto]
   );
 
   // A link session and an AI player cannot both be driving. The session wins:
@@ -2458,34 +2435,20 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
           stopAuto("You took over.");
           break;
         }
-        if (drive && drive.recovering > 0) {
-          // Closing whatever was open, before a fresh runner sees the game.
-          drive.recovering -= 1;
-          keys = drive.recovering % 20 < 6 ? BTN.B : 0;
-          core.gba_run_frame(keys);
-          owed -= period;
-          ran += 1;
-          continue;
-        }
-        if (drive) {
-          const seen = game.partyOf(game.ewram(core), drive.code);
-          // Remembered on the first frame that can see the party, so a
-          // recovery can find the same Pokémon after the order changes.
-          if (!drive.want && seen && seen[drive.slot] && seen[drive.slot].record) {
-            drive.want = seen[drive.slot];
-          }
-
-          if (seen && seen[drive.slot]) drive.mon = seen[drive.slot];
-          const out = drive.run.step({ ...game.readState(core, drive.code), frame: drive.frame++ });
+        if (drive && drive.waiting) {
+          // A question is out. The game idles where it stands until there is
+          // an answer, or until somebody takes it back.
+          keys = 0;
+        } else if (drive) {
+          const seen = game.readState(core, drive.code);
+          const about = drive.run.subjectOf(seen.party);
+          if (about) drive.mon = about;
+          const out = drive.run.step({ ...seen, frame: drive.frame++ });
           keys = out.keys;
           if (out.done) {
-            // `final` means the run is over on purpose: the level was reached,
-            // or carrying on would cost the party. Everything else is a
-            // stumble worth one more go.
-            if (!recoverAuto(out)) {
-              stopAuto(out.reason);
-              break;
-            }
+            if (out.ok) { stopAuto(out.reason, true); break; }
+            const last = drive;
+            replan(out).then((asked) => { if (!asked && autoRef.current === last) stopAuto(out.reason); });
             keys = 0;
           }
         }
@@ -2575,7 +2538,9 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
                   mon: running.mon,
                   menuBlind: running.run.menuBlind,
                   strangeFn: running.run.strangeFn,
-                  notes: [...(running.notes || []), ...running.run.notes],
+                  notes: [...running.notes, ...running.run.notes],
+                  stops: [...running.stops, ...running.run.stops],
+                  index: running.run.index,
                 }
               : prev
           );
@@ -2595,7 +2560,7 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
 
     handle = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(handle);
-  }, [core, persist, stopAuto, recoverAuto, code]);
+  }, [core, persist, stopAuto, replan, code]);
 
   // Flush on the way out. iOS can kill a backgrounded tab without warning, so
   // hiding the page is the last reliable moment to write.
@@ -3121,22 +3086,11 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
           {auto && auto.running ? (
             <>
               <div>
-                {auto.phase === "battle"
-                  ? "fighting"
-                  : auto.mode === "journey"
-                    ? auto.trip === "travel"
-                      ? "walking to the grass"
-                      : `walking to a Centre — ${auto.healBecause || "hurt"}`
-                    : "looking for a fight"}
+                {doing(auto)}
               </div>
               <div>
                 {auto.battles} battles{auto.heals ? ` · ${auto.heals} heals` : ""}
               </div>
-              {auto.confined ? (
-                <div>{auto.confined.tiles}-tile patch</div>
-              ) : (
-                <div style={{ color: "var(--accent2)" }}>roaming</div>
-              )}
             </>
           ) : (
             <div>{auto && auto.done ? "stopped" : "not running"}</div>
@@ -3293,7 +3247,7 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
         <AutoPanel
           party={party}
           atlas={atlas}
-          position={world && world.position}
+          observe={() => game.readState(core, code)}
           auto={auto}
           route={savedRoute}
           recording={recording}

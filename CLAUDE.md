@@ -137,6 +137,34 @@ ask it first. `screenOf` names the screen that is up; null means press nothing.
 each used to assemble the state by hand, and the one that was missed behaved as
 if the fix had never shipped.
 
+## Plans: how a sentence becomes play
+
+`gba-policy` turns a sentence into a list of steps from five verbs -- go, heal,
+lead, train, catch -- plus `cannot`, for the part it will not do. `plan.js`
+carries the list out. The order for adding a verb is fixed: teach `plan.js` to
+do it *and to check it happened* (`went`), then `problemsWith`, then the
+function's schema and prompt. The other way round and the model asks for
+something that does not exist.
+
+- A step is over when the cartridge's memory says so, not when code returns.
+- Each step starts with a save state. Ending one with a move, held item or
+  Pokémon missing that nobody agreed to lose puts the game back.
+- The model is asked again only when a step has failed every way it can be
+  tried, and at most twice.
+- `situation.js` is everything the planner is told, read from the save. The
+  model knows the games and not this save, and confuses the two.
+- Merging does **not** deploy the function. `supabase/functions/gba-policy` has
+  to be deployed separately; it once sat months behind the app. It answers
+  `version: 2` with steps and anything older the old way, so either can go
+  first.
+
+Routes are searched over tiles across every map at once (`travel` in
+`world.js`), with elevation, one-way ledges, trees, and which way each warp has
+to be pressed. Asking only which maps touch sent every trip from Route 6 into
+Saffron's guards, and six of nine destinations failed. `tools/gen-world.mjs`
+and `tools/gen-wild.mjs` make the data, and a tileset or table that does not
+parse is an error there rather than ordinary floor.
+
 ## Playing it headless
 
 `node gba/tools/autoplay/play.mjs --rom X.gba --sav Y.sav --mon NAME --to 40`

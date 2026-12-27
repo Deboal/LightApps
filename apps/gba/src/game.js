@@ -57,6 +57,10 @@ const LAYOUT = {
   scripting: SYMBOLS.gBattleScripting,
   battleStruct: SYMBOLS.gBattleStruct,
   moveToLearn: SYMBOLS.gMoveToLearn,
+  battleMons: SYMBOLS.gBattleMons,
+  outcome: SYMBOLS.gBattleOutcome,
+  bagMenu: SYMBOLS.gBagMenuState,
+  saveBlock2: SYMBOLS.gSaveBlock2Ptr,
   tasks: SYMBOLS.gTasks,
   forgetCursor: SYMBOLS.sMoveSelectionCursorPos,
   askToLearn: SYMBOLS.BattleScript_AskToLearnMove,
@@ -543,6 +547,85 @@ export function learnMoveOf(iwram, ewram, code) {
   return null;
 }
 
+const half = (view, at) => view[at] | (view[at + 1] << 8);
+
+/** One side of a battle, live. The party record says what a Pokémon is; this
+ *  says what it is doing. Null outside a battle, where it is left over. */
+function battlerOf(ewram, map, which) {
+  const at = map.battleMons - EWRAM_BASE + which * 0x58;
+  const species = half(ewram, at);
+  const maxHp = half(ewram, at + 0x2c);
+  if (!species || species > 411 || !maxHp) return null;
+  return {
+    species, maxHp,
+    attack: half(ewram, at + 2), defense: half(ewram, at + 4),
+    spAttack: half(ewram, at + 8), spDefense: half(ewram, at + 10),
+    types: [ewram[at + 0x21], ewram[at + 0x22]],
+    hp: half(ewram, at + 0x28), level: ewram[at + 0x2a],
+    status: word(ewram, at + 0x4c),
+  };
+}
+
+/** `B_OUTCOME_CAUGHT`. */
+const CAUGHT = 7;
+
+/** The fight itself: both sides, and whether the foe has just been caught. */
+export function fightOf(ewram, code) {
+  const map = KNOWN[code];
+  if (!map || !ewram) return null;
+  return {
+    me: battlerOf(ewram, map, 0),
+    foe: battlerOf(ewram, map, 1),
+    caught: (ewram[map.outcome - EWRAM_BASE] & 0x7f) === CAUGHT,
+  };
+}
+
+/** Where each pocket sits in SaveBlock1, and how many slots it has. */
+const POCKETS = { items: [0x310, 42], key: [0x3b8, 30], balls: [0x430, 13] };
+const MONEY = 0x290;
+const KEY = 0xf20;
+
+/** The bag: what is in it, and where its screen's cursor is when it is open. */
+export function bagOf(iwram, ewram, code) {
+  const map = KNOWN[code];
+  if (!map || !iwram || !ewram) return null;
+  const one = word(iwram, map.saveBlock - IWRAM_BASE) - EWRAM_BASE;
+  const two = word(iwram, map.saveBlock2 - IWRAM_BASE) - EWRAM_BASE;
+  if (!(one > 0 && two > 0 && one + 0xf00 < ewram.length && two + 0xf24 < ewram.length)) return null;
+  const key = word(ewram, two + KEY);
+  const pocket = ([at, size]) => {
+    const out = [];
+    for (let i = 0; i < size; i++) {
+      const id = half(ewram, one + at + i * 4);
+      if (!id) break;
+      out.push({ id, count: half(ewram, one + at + i * 4 + 2) ^ (key & 0xffff) });
+    }
+    return out;
+  };
+  const menu = map.bagMenu - EWRAM_BASE;
+  const open = half(ewram, menu + 6);
+  return {
+    balls: pocket(POCKETS.balls),
+    items: pocket(POCKETS.items),
+    money: (word(ewram, one + MONEY) ^ key) >>> 0,
+    /** 0 items, 1 key items, 2 balls. */
+    pocket: open,
+    row: open < 3 ? half(ewram, menu + 8 + open * 2) + half(ewram, menu + 14 + open * 2) : 0,
+  };
+}
+
+/** Whether the Saffron guards have been given their tea. */
+const FLAG_GOT_TEA = 0x2a6;
+const FLAGS = 0xee0;
+
+/** One of the game's story flags, or null when the save is not readable. */
+export function flagOf(iwram, ewram, code, flag) {
+  const map = KNOWN[code];
+  if (!map || !iwram || !ewram) return null;
+  const at = word(iwram, map.saveBlock - IWRAM_BASE) - EWRAM_BASE + FLAGS + (flag >> 3);
+  return at > 0 && at < ewram.length ? ((ewram[at] >> (flag & 7)) & 1) === 1 : null;
+}
+
 /**
  * Everything a policy is given, read in one place.
  *
@@ -562,6 +645,10 @@ export function readState(core, code) {
     menu: partyMenuOf(e, code),
     screen: screenOf(i, code),
     learn: learnMoveOf(i, e, code),
+    tea: flagOf(i, e, code, FLAG_GOT_TEA) === true,
+    fight: fightOf(e, code),
+    bag: bagOf(i, e, code),
+    code,
   };
 }
 

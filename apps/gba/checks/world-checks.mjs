@@ -11,6 +11,8 @@
 //
 // Run: node apps/gba/checks/world-checks.mjs
 
+import { closedTo } from "../src/journey.js";
+import { SPECIES, speciesOf, wildOn } from "../src/wild.js";
 import { readFileSync } from "node:fs";
 import { world, path, pathToAny, edgeTiles, DIR } from "../src/world.js";
 
@@ -87,40 +89,48 @@ check("the atlas is for FireRed and LeafGreen and nothing else",
   check("the chosen grind spot is itself grass",
     (() => { const s = W.grindSpot(3, 24); return s && route6.isGrass(s.x, s.y); })());
 }
+// -- getting across the world ---------------------------------------------------
+//
+// Six of nine destinations failed before this was a search over tiles. The old
+// one asked which maps touch, and so sent everything on Route 6 north through
+// Saffron City, whose guards turn people away.
+const pos = (name, x, y) => { const m = W.meta.maps.find((o) => o.name === name); return { x, y, map: { mapGroup: m.g, mapNum: m.n } }; };
+const map = (name) => pos(name).map;
+const GRASS6 = pos("Route6", 4, 21);
+const shut = closedTo(W, { tea: false });
 {
-  // The Centre the run actually used, found without being told.
-  const found = W.nearestCentre({ mapGroup: 3, mapNum: 24 });
-  check("the nearest Centre to Route 6 is Vermilion's",
-    found && found.inside.name === "VermilionCity_PokemonCenter_1F", found && found.inside.name);
-  check("its door is the tile the run walked to",
-    found && found.door.mapGroup === 3 && found.door.mapNum === 5 &&
-      found.door.x === 15 && found.door.y === 6,
-    found && `${found.door.x},${found.door.y}`);
-  check("it is one map crossing away", found && found.hops.length === 1);
+  const maps = (from, avoid = shut) => new Set(W.mapsNear(from, { avoid }).map((m) => m.name));
+  const near = maps(GRASS6);
+  check("Cerulean is walked to under Saffron, not through it", near.has("CeruleanCity") && near.has("UndergroundPath_NorthSouthTunnel") && !near.has("SaffronCity"));
+  check("with the guards' tea, Saffron opens", maps(GRASS6, closedTo(W, { tea: true })).has("SaffronCity"));
+  check("Diglett's Cave comes out the other end", near.has("Route2"));
+  check("Pewter is behind a tree that has to be cut", !near.has("PewterCity"));
+  check("a ledge is one-way: Route 4 is not a way back to Mt. Moon", !near.has("MtMoon_1F") && maps(pos("Route3", 10, 10)).has("CeruleanCity"));
+  check("the sea is not a road", !near.has("CinnabarIsland"));
+
+  const trip = W.travel(GRASS6, { ...map("VermilionCity"), x: 15, y: 7 }, { avoid: shut });
+  check("a trip is given a leg at a time, with the way out of this map", trip && trip.to.name === "VermilionCity" && trip.press === DIR.DOWN && trip.tiles.length > 0);
+  check("being there already is a trip of nothing", W.travel(GRASS6, map("Route6")).steps === 0);
+  check("nowhere is not somewhere", W.travel(GRASS6, { mapGroup: 99, mapNum: 99 }) === null);
+  const first = trip.tiles[0];
+  const round = W.travel(GRASS6, map("VermilionCity"), { avoid: shut, blocked: new Set([`${GRASS6.map.mapGroup}/${GRASS6.map.mapNum}:${first.x},${first.y}`]) });
+  check("somebody in the way is walked around", round && !(round.tiles[0].x === first.x && round.tiles[0].y === first.y));
+  const centres = W.meta.centres.map((c) => W.place(c.map));
+  let at = GRASS6;
+  const heal = W.travel(at, centres, { avoid: shut });
+  check("the nearest Centre to Route 6 is Vermilion's", heal && heal.target.name === "VermilionCity_PokemonCenter_1F", heal && heal.target.name);
 }
 {
-  const hops = W.mapRoute({ mapGroup: 3, mapNum: 24 }, { mapGroup: 3, mapNum: 5 });
-  check("Route 6 joins Vermilion by walking off an edge",
-    hops && hops.length === 1 && hops[0].via.kind === "edge", hops && hops[0].via.kind);
-  check("a map is no distance from itself",
-    (W.mapRoute({ mapGroup: 3, mapNum: 5 }, { mapGroup: 3, mapNum: 5 }) || []).length === 0);
-  check("a map that does not exist has no route",
-    W.mapRoute({ mapGroup: 3, mapNum: 24 }, { mapGroup: 99, mapNum: 99 }) === null);
-}
-{
-  const far = W.mapRoute({ mapGroup: 3, mapNum: 24 }, { mapGroup: 3, mapNum: 2 });
-  check("Pewter is reachable from Route 6 across many maps", far && far.length > 3,
-    far ? `${far.length} hops` : "no route");
-}
-{
-  const places = W.placesNear({ mapGroup: 3, mapNum: 24 });
-  check("the places offered start where the player is standing",
-    places.length > 0 && places[0].name === "Route6", places[0] && places[0].name);
-  check("every place offered has a Centre it can reach",
-    places.every((p) => p.centre !== null));
-  check("every place offered has grass in it", places.every((p) => p.tiles >= 8));
-  check("nowhere indoors is offered as a place to grind",
-    places.every((p) => !W.mapAt(p.mapGroup, p.mapNum).in));
+  const places = W.placesNear(GRASS6, { code: "BPRE", avoid: shut });
+  const named = (n) => places.find((p) => p.name === n);
+  check("the places offered start where the player is standing", places[0] && places[0].name === "Route6");
+  check("every place offered has a Centre it can reach", places.every((p) => p.centre !== null));
+  check("nowhere indoors is offered as a place to grind", places.every((p) => !W.mapAt(p.mapGroup, p.mapNum).in));
+  check("every spot offered can be walked to", places.every((p) => W.travel(GRASS6, p.spot, { avoid: shut })));
+  check("each one says what lives there", named("Route6").wild.some(([id]) => SPECIES[id] === "MEOWTH"));
+  check("a cave is somewhere to fight without any grass", named("DiglettsCave_B1F") && named("DiglettsCave_B1F").cave);
+  check("the two versions have different Pokémon", JSON.stringify(wildOn("BPRE", 3, 24)) !== JSON.stringify(wildOn("BPRG", 3, 24)));
+  check("a name is found however it is written", speciesOf("Mr. Mime") > 0 && speciesOf("mr mime") === speciesOf("MR. MIME") && speciesOf("nobody") === 0);
 }
 {
   // Both halves of the rule that cost a live run: a door is solid terrain and
@@ -154,12 +164,6 @@ check("the atlas is for FireRed and LeafGreen and nothing else",
   check("the sea south of Vermilion is not walkable",
     vermilion && !vermilion.at(vermilion.width - 2, vermilion.height - 2));
 }
-{
-  const doors = W.doorsOf(3, 5);
-  check("Vermilion's doors are known, and the Centre's is among them",
-    doors.has("15,6"), `${doors.size} doors`);
-}
-
 // -- the grass patch, which is what a grind is confined to --------------------
 {
   const from = { x: 4, y: 21 };            // where the Charizard save stands

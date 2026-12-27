@@ -16,7 +16,6 @@
 import { BTN, cursorStep } from "./buttons.js";
 import { hold, settle, tap, beat } from "./drive.js";
 import { bestMove, spent } from "./policy.js";
-import { pathToAny, path, edgeTiles, DIR } from "./world.js";
 import { MENU } from "./game.js";
 import { sameMon, slotOfMon } from "./recovery.js";
 import { learnKeys, sendOutKeys } from "./prompts.js";
@@ -58,7 +57,10 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
   // is a preference, not a plan: try it, and once enough turns have gone by
   // with the battle still going, this is a trainer and the only way out is
   // through.
-  let asked = 0;
+  let refusals = 0;
+  let presses = 0;
+  let triedToRun = false;
+  let asking = false;
   let running = prefer === "run";
   let state = yield 0;
 
@@ -77,11 +79,12 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
     const party = state.party || [];
     const fighter = party[active] || party[0];
     const share = fighter && fighter.maxHp ? fighter.hp / fighter.maxHp : 1;
-    const want = fighter && bestMove(fighter);
+    const want = fighter && bestMove(fighter, state.fight && state.fight.foe);
     // Out of PP is a reason to stop fighting; a record that did not decode
     // this frame is not. They look identical through `bestMove`, so the
     // difference has to be asked for.
-    const flee = running || share < runBelow || (fighter && spent(fighter));
+    if (battle && battle.menu !== "action") asking = false;
+    const flee = refusals < 3 && !battle?.trainer && (running || share < runBelow || (fighter && spent(fighter)));
 
     // No menu read means this build's battle addresses are unknown, and the
     // only honest move is A -- which takes the first move rather than the
@@ -91,13 +94,24 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
       continue;
     }
     if (battle.menu === "action") {
-      if (running && ++asked > 6) running = false;
+      // Counted by the game asking again, and it covers being hurt as well as
+      // being in a hurry: what cannot be run from has to be fought.
+      if (!asking) {
+        asking = true;
+        if (triedToRun) { refusals++; triedToRun = false; }
+        if (refusals >= 3) running = false;
+      }
       // FIGHT is 0 and RUN is 3 in a two-by-two grid, so the difference
       // between where the cursor is and where it should be says which bit to
       // flip: the low one is the column, the high one the row. Which *press*
       // flips it depends on where the cursor is, because the grid does not
       // wrap -- `cursorStep` owns that, and it is the only place that should.
       const step = cursorStep(battle.action, flee ? 3 : 0);
+      if (flee && !step) {
+        triedToRun = true;
+        // And by the press, for a menu that never goes away to come back.
+        if (on && ++presses > 24) refusals = 3;
+      }
       state = yield on ? (step || BTN.A) : 0;
       continue;
     }
@@ -126,6 +140,7 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
 export function* walkPath(tiles, { patience = PATIENCE, onStep = null } = {}) {
   let index = 0;
   let tries = 0;
+  let held = 0;
   let state = yield 0;
 
   while (index < tiles.length) {
@@ -150,7 +165,24 @@ export function* walkPath(tiles, { patience = PATIENCE, onStep = null } = {}) {
     if (index >= tiles.length) break;
 
     const next = tiles[index];
-    if (Math.abs(next.x - here.x) + Math.abs(next.y - here.y) > 1) {
+    // Two tiles off in a straight line is a ledge: the plan names where the
+    // jump lands, and the way to get there is to walk at it.
+    const away = Math.abs(next.x - here.x) + Math.abs(next.y - here.y);
+    const jump = away === 2 && (next.x === here.x || next.y === here.y);
+    if (state.fieldLocked === true) {
+      // Doors and jumps hold the controls for a moment too; a conversation
+      // holds them for longer.
+      if (++held > 40) {
+        const free = yield* hearOut();
+        if (!free.ok) return { ...free, at: here };
+        held = 0;
+        tries = 0;
+      }
+      state = yield 0;
+      continue;
+    }
+    held = 0;
+    if (away > 1 && !jump) {
       // Knocked off the plan — a warp, or a ledge that only goes one way.
       return { ok: false, reason: "left the planned path", at: here, index };
     }
@@ -164,213 +196,133 @@ export function* walkPath(tiles, { patience = PATIENCE, onStep = null } = {}) {
   return { ok: true, at: (yield 0).position };
 }
 
-/**
- * Walk to a tile, crossing maps as needed.
- *
- * The harness this came from could only cross a map edge it was told about by
- * hand. Here the connection and warp graph is on disk, so the route between
- * maps is searched like anything else, and each hop is re-planned from where
- * the player actually landed — which is the only honest way, because the
- * offsets between maps are real and so are the ways a walk goes differently
- * than planned.
- */
-export function* goTo(world, target, { hops = 24, allowed = null, patience = PATIENCE } = {}) {
-  // Tiles the map calls open and the game refuses. People stand in the way,
-  // and they are in no layout file. Re-planning around a refusal is the
-  // difference between a walk that arrives and a walk that leans on someone.
-  const refused = new Set();
-  const key = (here, tile) => `${here.map.mapGroup}/${here.map.mapNum}:${tile.x},${tile.y}`;
-  const permitted = (here) =>
-    !allowed || allowed.some((m) => onMap(here, m));
+const PRESS = [BTN.DOWN, BTN.UP, BTN.LEFT, BTN.RIGHT];
 
-  // The budget is attempts that got nowhere, not attempts.
-  //
-  // It used to be a flat count of times round this loop, which quietly made
-  // the limit a function of how far away the target was: a five-tile walk had
-  // twenty-four goes at it and a fifty-four-tile walk across a town full of
-  // people who keep stepping into the way had the same twenty-four, most of
-  // them spent on hops that were working. Cerulean City is fifty-four tiles
-  // from Route 24's grass, and a run that had to cross it reported "too many
-  // attempts" while standing in the street, having walked most of the way
-  // there three times.
-  //
-  // Counting only the hops that end where they began bounds the *failure*
-  // instead of the work. A walk that is getting somewhere can take as long as
-  // it takes; a walk that is not gives up as quickly as it ever did.
+/** The gates into Saffron City, whose guards turn everyone back until they
+ *  have been given a drink. Nothing about them shows in the map. */
+const SAFFRON_GATES = [
+  "Route5_SouthEntrance", "Route6_NorthEntrance", "Route7_EastEntrance", "Route8_WestEntrance",
+];
+
+/** Maps not worth routing through, given what the player has done so far. */
+export function closedTo(world, state) {
+  const closed = new Set();
+  if (state && state.tea) return closed;
+  for (const name of SAFFRON_GATES) {
+    const at = world.meta.maps.findIndex((m) => m.name === name);
+    if (at >= 0) closed.add(at);
+  }
+  return closed;
+}
+
+/**
+ * Walk to a place, anywhere it is possible to walk to.
+ *
+ * One leg at a time: plan the whole trip over tiles, walk the part that is on
+ * this map, take the exit, and plan again from wherever that really came out.
+ * `target` may be a list, in which case the nearest by walking distance wins,
+ * and a target with no `x` means anywhere on that map.
+ *
+ * Tiles that refuse the step -- people, mostly, who are in no map file -- are
+ * remembered and routed around. If that leaves no way through they are
+ * forgotten once, because people move. A map that cannot be got out of at all
+ * is shut and the trip is planned around it, which covers the story gates
+ * nobody has written down.
+ */
+export function* goTo(world, target, { hops = 24, patience = PATIENCE } = {}) {
+  const targets = [].concat(target);
+  const refused = new Set();
+  let shut = null;
+  let forgiven = 0;
   let wasted = 0;
   let before = null;
-  // An absolute ceiling as well, because "making progress" is measured by a
-  // tile that could in principle oscillate forever between two squares.
+  const stuckOn = new Map();
+
   for (let hop = 0; hop < 400 && wasted < hops; hop++) {
     let state = yield 0;
-    const at = state && state.position;
-    if (at) {
-      if (before && sameSpot(at, before)) wasted += 1;
-      else wasted = 0;
-      before = at;
-    }
     if (state && state.inBattle) {
       const out = yield* throughBattle();
       if (!out.ok) return out;
       continue;
     }
-    let here = state && state.position;
+    const here = state && state.position;
     if (!here) { yield* settle(10); continue; }
-
-    if (!permitted(here)) {
-      // One reading is not evidence. Crossing between maps rewrites the very
-      // field this is read from, so a sample taken mid-transition can be
-      // anything — and a trip that aborts on a single frame of nonsense is a
-      // trip that aborts. Look again, several times, before believing it.
-      let strayed = true;
-      for (let look = 0; look < 12 && strayed; look++) {
-        const again = (yield* settle(20)).position;
-        if (again && permitted(again)) { strayed = false; here = again; }
-      }
-      if (strayed) {
-        return { ok: false, reason: `strayed onto map ${here.map.mapGroup}/${here.map.mapNum}`, at: here };
-      }
+    if (state.fieldLocked === true) {
+      const free = yield* hearOut();
+      if (!free.ok) return { ...free, at: here };
       continue;
     }
+    if (!shut) shut = closedTo(world, state);
 
-    const arrived = onMap(here, target);
-    if (arrived && here.x === target.x && here.y === target.y) return { ok: true, at: here };
+    if (before && sameSpot(here, before)) wasted += 1;
+    else wasted = 0;
+    before = here;
 
-    const grid = world.gridOf(here.map.mapGroup, here.map.mapNum);
-    if (!grid) return { ok: false, reason: "no map data for where the player is", at: here };
-
-    // Doors are walkable and they are not passable: step on one and you are
-    // somewhere else. A path across Vermilion otherwise routes through the
-    // front door of a house, and the next plan starts in somebody's kitchen.
-    // So every warp is a wall — except the one being aimed at.
-    const doors = world.doorsOf(here.map.mapGroup, here.map.mapNum);
-    const blocked = new Set([...refused].filter((k) => k.startsWith(`${here.map.mapGroup}/${here.map.mapNum}:`))
-      .map((k) => k.slice(k.indexOf(":") + 1)));
-
-    // Where this hop is heading: the target itself if it is on this map,
-    // otherwise whatever gets us to the next map on the route.
-    let goals;
-    let leaving = null;
-    if (arrived) {
-      goals = [{ x: target.x, y: target.y }];
-    } else {
-      const route = world.mapRoute(here.map, target);
-      if (!route || route.length === 0) {
-        return { ok: false, reason: "no route to that map", at: here };
-      }
-      leaving = route[0].via;
-      // Every warp to the next map, not only the one the route named. They are
-      // not interchangeable -- see `warpsTo` -- and a walk that can only aim
-      // at one of them ends at the first inert doormat it finds.
-      goals = leaving.kind === "warp"
-        ? (world.warpsTo
-            ? world.warpsTo(here.map.mapGroup, here.map.mapNum, route[0].to)
-            : [])
-          .filter((g) => !blocked.has(`${g.x},${g.y}`))
-          .concat(blocked.has(`${leaving.x},${leaving.y}`) ? [] : [{ x: leaving.x, y: leaving.y }])
-          .filter((g, i, all) => all.findIndex((o) => o.x === g.x && o.y === g.y) === i)
-        : edgeTiles(grid, leaving.dir);
-      if (!goals.length) {
-        // Every way out of this map has been tried and none of them worked.
-        if (refused.size) { refused.clear(); continue; }
-        return { ok: false, reason: "no way out of this map that works", at: here };
-      }
+    const plan = world.travel(here, targets, { blocked: refused, avoid: shut });
+    if (!plan) {
+      if (refused.size && forgiven < 3) { refused.clear(); forgiven += 1; yield* settle(60); continue; }
+      const name = targets[0].name || (world.mapAt(targets[0].mapGroup, targets[0].mapNum) || {}).name;
+      return { ok: false, reason: `there is no way to walk to ${name || "there"} from here`, unreachable: true, at: here };
     }
+    if (plan.steps === 0) return { ok: true, at: here, target: plan.target };
 
-    // Doors and people go in as the overlay rather than as terrain, so the
-    // search can tell "walk around this" from "this is where we are going".
-    // Folding them into `at` instead would make a door being aimed at
-    // unreachable and a wall being aimed at reachable, which is both halves of
-    // the same mistake.
-    const overlay = new Set([...doors, ...blocked]);
-    // Whether this hop is aiming at a door. Every Pokémon Center door is a
-    // solid tile — the warp is what lets you through, not the collision — so
-    // a goal that is a warp is allowed to be one the terrain refuses. Asking
-    // the door list rather than passing a flag around keeps the two answers
-    // from ever disagreeing.
-    const enterGoal = goals.some((g) => doors.has(`${g.x},${g.y}`));
-    const found = pathToAny(grid, here, goals, { blocked: overlay, enterGoal });
-    if (!found) {
-      // The tiles this walk has been refused are people, and people move.
-      // Enough of them along a three-tile corridor severs it, and the planner
-      // then reports no path through ground it crossed a minute ago. Forget
-      // them and look again before giving up.
-      if (refused.size) { refused.clear(); continue; }
-      return { ok: false, reason: "no path from here", at: here };
-    }
-
-    const walked = yield* walkPath(found.tiles, { patience });
-    if (!walked.ok) {
-      if (walked.blocked) { refused.add(key(here, walked.blocked)); continue; }
-      if (walked.reason !== "left the planned path") return walked;
-      continue;
-    }
-
-    if (leaving && leaving.kind === "warp") {
-      // Long enough for a door to finish fading. A warp that worked is not
-      // done being read at twenty frames, and pressing directions at a screen
-      // mid-transition is how a tile that works gets written down as one that
-      // does not.
-      let after = (yield* settle(60)).position;
-
-      // Standing on the warp, still on the same map.
-      //
-      // "Arriving on the tile is the whole of it" is true of most warps and
-      // not of the one that matters most. A Pokémon Center's exit is three
-      // mats side by side and exactly one of them is a door: the middle one,
-      // and only if you press south while standing on it. Walking onto any of
-      // the three -- from the left, from above, at a run -- does nothing at
-      // all. Measured on a real cartridge, all nine ways.
-      //
-      // Nothing above notices. The walk succeeded, the goal tile was reached,
-      // so the next pass plans a path of zero tiles to where the player
-      // already is, walks it perfectly, and does that until the attempts run
-      // out. Told to leave the Cerulean Pokémon Center, this stood on the
-      // doormat forty times and then reported that it could not get there.
-      if (after && onMap(after, here.map)) {
-        // South first and by a distance -- an exit mat is in a building's
-        // south wall and the press that opens it is the one that would walk
-        // you through it. The others are tried because a door in another wall
-        // is not impossible, and stop the moment the pressing walks the
-        // player off the tile, since a press from the wrong tile proves
-        // nothing about this one.
-        for (const way of [BTN.DOWN, BTN.UP, BTN.LEFT, BTN.RIGHT]) {
-          yield* hold(way, 24);
-          after = (yield* settle(30)).position;
-          if (!after || !onMap(after, here.map)) break;
-          if (after.x !== found.target.x || after.y !== found.target.y) break;
+    if (plan.tiles.length) {
+      const walked = yield* walkPath(plan.tiles, { patience });
+      if (!walked.ok) {
+        if (walked.blocked) {
+          const map = `${here.map.mapGroup}/${here.map.mapNum}`;
+          refused.add(`${map}:${walked.blocked.x},${walked.blocked.y}`);
+          const times = (stuckOn.get(map) || 0) + 1;
+          stuckOn.set(map, times);
+          // Refused all over one small map on the way to another: a guard or
+          // a scripted turn-back rather than somebody in the way.
+          if (times >= 8 && plan.to && here.map && !targets.some((t) => onMap(here, t))) {
+            const at = world.indexOf(plan.to.mapGroup, plan.to.mapNum);
+            if (at >= 0 && !shut.has(at)) { shut.add(at); refused.clear(); stuckOn.delete(map); }
+          }
+          continue;
         }
-      }
-
-      // Tried, and still on this map. Whatever that tile is, it is not a way
-      // out -- so remember it exactly as a person standing in a doorway is
-      // remembered, and let the next pass aim at one of the others.
-      //
-      // Refused whether or not the pressing wandered off the mat. It was
-      // aimed at, it was stood on, it was pressed into, and nothing happened;
-      // where the player ended up is not evidence about the tile. Making this
-      // conditional on still standing there is how the first version of this
-      // walked back to the same doormat forever: pressing left stepped off it,
-      // so it was never written down as tried.
-      if (after && onMap(after, here.map)) refused.add(key(here, found.target));
-      continue;
-    }
-
-    // Off the edge into the next map.
-    if (leaving && leaving.kind === "edge") {
-      const before = (yield 0).position;
-      const way = leaving.dir === DIR.DOWN ? BTN.DOWN
-        : leaving.dir === DIR.UP ? BTN.UP
-        : leaving.dir === DIR.LEFT ? BTN.LEFT : BTN.RIGHT;
-      const after = yield* hold(way | BTN.B, 90);
-      if (after && after.position && before && after.position.map.mapNum === before.map.mapNum
-          && after.position.map.mapGroup === before.map.mapGroup) {
-        return { ok: false, reason: "the edge did not lead anywhere", at: after.position };
+        if (walked.reason !== "left the planned path") return walked;
+        continue;
       }
     }
-    yield* settle(20);
+    if (plan.press === null) { yield* settle(4); continue; }
+
+    // The exit. A door or a ladder has already gone by now -- the last step
+    // was the exit -- and an arrow mat or a map edge wants the press.
+    let after = yield* settle(4);
+    for (let i = 0; i < 90 && after && after.position && onMap(after.position, here.map); i++) {
+      if (after.inBattle || after.fieldLocked === true) break;
+      after = yield PRESS[plan.press];
+    }
+    // Long enough for a fade, whose frames read as either map.
+    after = yield* settle(40);
+    if (after && after.position && onMap(after.position, here.map) && !after.inBattle && after.fieldLocked !== true) {
+      const last = plan.tiles.length ? plan.tiles[plan.tiles.length - 1] : here;
+      refused.add(`${here.map.mapGroup}/${here.map.mapNum}:${last.x},${last.y}`);
+    }
   }
   return { ok: false, reason: "too many attempts" };
+}
+
+/**
+ * Let a conversation finish without agreeing to anything.
+ *
+ * A trainer who spots you, a guard, a sign: the game takes the controls and
+ * prints text. B advances text and answers "no" to a question, where A would
+ * answer "yes" -- so it is B, and A only if B has got nowhere for a while.
+ */
+export function* hearOut({ limit = 60 * 40 } = {}) {
+  let state = null;
+  let quiet = 0;
+  for (let frame = 0; frame < limit; frame++) {
+    const key = frame < 60 * 12 || frame % 48 >= 24 ? BTN.B : BTN.A;
+    state = yield frame % 24 < 4 ? key : 0;
+    if (state && state.inBattle) return { ok: true };
+    quiet = state && state.fieldLocked !== true ? quiet + 1 : 0;
+    if (quiet > 20) return { ok: true };
+  }
+  return { ok: false, reason: "a conversation would not end" };
 }
 
 /**
@@ -696,25 +648,30 @@ function counterOf(world, map) {
  * bought: with the warp graph the app can work out which Center is nearest
  * and how to get inside one it has never been shown.
  */
-export function* healTrip(world, { from = null, allowed = null } = {}) {
+export function* healTrip(world, { from = null, back: comeBack = true } = {}) {
   let state = yield 0;
   const start = from || (state && state.position);
   if (!start) return { ok: false, reason: "no position to come back to" };
 
-  const centre = world.nearestCentre(start.map);
-  if (!centre) return { ok: false, reason: "no Pokémon Center reachable from here" };
-
-  const out = yield* goTo(world, centre.door, { allowed });
-  if (!out.ok) return { ok: false, reason: `could not reach the Center: ${out.reason}`, leg: "there" };
+  // Every Centre is a target and the nearest by walking wins. Aiming at the
+  // tile inside the door saves knowing how to open it.
+  const inside = world.meta.centres.map((c) => {
+    const m = world.place(c.map);
+    return { ...m };
+  });
+  const out = yield* goTo(world, inside);
+  if (!out.ok) return { ok: false, reason: `could not reach a Pokémon Center: ${out.reason}`, leg: "there" };
 
   yield* settle(60);
   const healed = yield* healInside(world);
   if (!healed.ok) return { ...healed, leg: "heal" };
 
+  if (!comeBack) return { ok: true, at: healed.at };
+
   // Back to the exact tile the grind was interrupted on. Coming back to "the
   // town" is not coming back: the grass is a specific set of tiles and
   // standing next to it finds nothing all night.
-  const back = yield* goTo(world, { ...start.map, x: start.x, y: start.y }, { allowed });
+  const back = yield* goTo(world, { ...start.map, x: start.x, y: start.y });
   if (!back.ok) return { ok: false, reason: `healed, but could not get back: ${back.reason}`, leg: "back" };
-  return { ok: true, at: back.at, centre: centre.inside.name };
+  return { ok: true, at: back.at };
 }

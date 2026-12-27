@@ -44,6 +44,7 @@ import { boot, resume, BTN } from "./machine.mjs";
 import { saveGame } from "./menus.mjs";
 import { world } from "../../../apps/gba/src/world.js";
 import { runner } from "../../../apps/gba/src/policy.js";
+import { closedTo } from "../../../apps/gba/src/journey.js";
 import { recovery, slotOfMon } from "../../../apps/gba/src/recovery.js";
 
 const ARGS = (() => {
@@ -153,7 +154,7 @@ if (ARGS.spot && !named) die(`no map called "${ARGS.spot}"`);
 const here = atlas.mapAt(start.position.map.mapGroup, start.position.map.mapNum);
 const plans = named
   ? [named]
-  : [here, ...atlas.placesNear(start.position.map).map((p) => atlas.mapAt(p.mapGroup, p.mapNum))]
+  : [here, ...atlas.placesNear(start.position, { code: start.code, avoid: closedTo(atlas, start) }).map((p) => atlas.mapAt(p.mapGroup, p.mapNum))]
       .filter(Boolean)
       .filter((m, i, all) => all.findIndex((o) => o.g === m.g && o.n === m.n) === i)
       .filter((m) => !!atlas.grindSpot(m.g, m.n));
@@ -199,7 +200,8 @@ while (!outcome && Date.now() - began < BUDGET) {
   // was -- and carrying them across a recovery means judging the next attempt
   // on the last one's evidence.
   const on = plans[Math.min(attempt, plans.length - 1)];
-  const where = atlas.grindSpot(on.g, on.n);
+  const reachable = atlas.placesNear(look().position, { code: start.code, avoid: closedTo(atlas, start) });
+  const where = (reachable.find((p) => p.mapGroup === on.g && p.mapNum === on.n) || {}).spot;
   if (attempt > 0) console.error(`trying ${on.name} instead`);
   const policy = { slot: slotNow(), stopAtLevel: Number(ARGS.to), ...(where ? { spot: where } : {}) };
   const run = runner(policy, null, atlas);

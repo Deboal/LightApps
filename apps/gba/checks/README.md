@@ -44,3 +44,11 @@ GBA_ROM=... GBA_SAV=... node apps/gba/checks/autoplay-browser-checks.mjs NIDORAN
 ```
 
 `prompt-unit-checks.mjs` covers the same decisions with no ROM.
+
+```sh
+# Whole plans on a real cartridge, one a process, so run several at once.
+GBA_ROM=... GBA_SAV=... node apps/gba/checks/plan-live-checks.mjs \
+  '[{"do":"catch","species":"Meowth"},{"do":"go","place":"CeruleanCity"}]' 8
+```
+
+`plan-checks.mjs` covers the plan runner, catching and type matchups with no ROM.
