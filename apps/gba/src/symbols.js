@@ -18,10 +18,18 @@ export const SYMBOLS = {
   gBattleTypeFlags: 0x02022b4c,
   /** which party slot each battler is -- the one we had wrong */
   gBattlerPartyIndexes: 0x02023bce,
+  /** which battle script instruction is running */
+  gBattlescriptCurrInstr: 0x02023d74,
+  /** learnMoveState at +0x1f says whether the yes/no box is listening yet */
+  gBattleScripting: 0x02023fc4,
+  /** a pointer; expGetterMonId at +0x10 is the party slot being offered the move */
+  gBattleStruct: 0x02023fe8,
   /** FIGHT / BAG / POKéMON / RUN, as a two-bit grid */
   gActionSelectionCursor: 0x02023ff8,
   /** which of the four moves is under the cursor */
   gMoveSelectionCursor: 0x02023ffc,
+  /** the move being offered */
+  gMoveToLearn: 0x02024022,
   /** how many of them are real */
   gPlayerPartyCount: 0x02024029,
   /** the six hundred bytes the whole policy is judged from */
@@ -32,6 +40,8 @@ export const SYMBOLS = {
   sPartyMenuInternal: 0x0203b09c,
   /** slotId at +9 is the cursor, slotId2 at +10 is where a held Pokémon will go, action at +11 */
   gPartyMenu: 0x0203b0a0,
+  /** which move the 'forget which?' screen is pointing at */
+  sMoveSelectionCursorPos: 0x0203b16d,
   /** TRUE while the game holds the controls -- a script, a cutscene, or a message box. Every freeze reported so far is this byte being set while the walk pressed directions at it */
   sLockFieldControls: 0x03000f9c,
   /** per-frame bookkeeping; the in-battle flag lives in its flags */
@@ -40,12 +50,30 @@ export const SYMBOLS = {
   gBattlerControllerFuncs: 0x03004fe0,
   /** SaveBlock1, which holds the position and the last heal */
   gSaveBlock1Ptr: 0x03005008,
+  /** sixteen forty-byte tasks; the evolution scene keeps its own copy of the question in one */
+  gTasks: 0x03005090,
+  /** in a battle */
+  BattleMainCB2: [0x08011101, 0x08011115],
   /** the action menu is up */
   HandleInputChooseAction: [0x0802e439, 0x0802e44d],
   /** the move list is up */
   HandleInputChooseMove: [0x0802ea11, 0x0802ea25],
   /** the in-battle party menu is up */
   WaitForMonSelection: [0x08030685, 0x08030699],
+  /** walking around */
+  CB2_Overworld: [0x080565b5, 0x080565c9],
+  /** evolving */
+  CB2_EvolutionSceneUpdate: [0x080ce711, 0x080ce725],
+  /** the evolution scene's task */
+  Task_EvolutionScene: [0x080ce8dd, 0x080ce8f1],
+  /** the bag */
+  CB2_BagMenuRun: [0x08107ee1, 0x08107f59],
+  /** the party screen */
+  CB2_UpdatePartyMenu: [0x0811eba1, 0x0811ec19],
+  /** a summary, or the 'forget which move?' picker */
+  CB2_RunPokemonSummaryScreen: [0x08137ee9, 0x08137f61],
+  /** the script that asks. The questions sit at +0x11 and +0x20 */
+  BattleScript_AskToLearnMove: [0x081d8a1b, 0x081d8a8b],
 };
 
 /** `gPartyMenu.slotId` — the party cursor, nine bytes into the struct. */

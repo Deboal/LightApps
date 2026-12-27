@@ -67,10 +67,36 @@ const WANTED = {
   HandleInputChooseAction: "the action menu is up",
   HandleInputChooseMove: "the move list is up",
   WaitForMonSelection: "the in-battle party menu is up",
+  // Learning a fifth move. The game asks two yes/no questions with the cursor
+  // on YES, and A on the first one deletes a move for good.
+  gBattlescriptCurrInstr: "which battle script instruction is running",
+  gBattleScripting: "learnMoveState at +0x1f says whether the yes/no box is listening yet",
+  gBattleStruct: "a pointer; expGetterMonId at +0x10 is the party slot being offered the move",
+  gMoveToLearn: "the move being offered",
+  gTasks: "sixteen forty-byte tasks; the evolution scene keeps its own copy of the question in one",
+  sMoveSelectionCursorPos: "which move the 'forget which?' screen is pointing at",
+  BattleScript_AskToLearnMove: "the script that asks. The questions sit at +0x11 and +0x20",
+  Task_EvolutionScene: "the evolution scene's task",
+  // Which screen is up, by the function drawing it.
+  CB2_Overworld: "walking around",
+  BattleMainCB2: "in a battle",
+  CB2_EvolutionSceneUpdate: "evolving",
+  CB2_RunPokemonSummaryScreen: "a summary, or the 'forget which move?' picker",
+  CB2_UpdatePartyMenu: "the party screen",
+  CB2_BagMenuRun: "the bag",
 };
 
 /** Symbols that are Thumb code rather than data: the pointer has bit 0 set. */
-const CODE = new Set(["HandleInputChooseAction", "HandleInputChooseMove", "WaitForMonSelection"]);
+const CODE = new Set([
+  "HandleInputChooseAction", "HandleInputChooseMove", "WaitForMonSelection", "Task_EvolutionScene",
+  "CB2_Overworld", "BattleMainCB2", "CB2_EvolutionSceneUpdate", "CB2_RunPokemonSummaryScreen",
+  "CB2_UpdatePartyMenu", "CB2_BagMenuRun",
+]);
+
+/** ROM data rather than code: differs per build like code does, but nothing
+ *  sets the low bit of a pointer to it. */
+const ROM_DATA = new Set(["BattleScript_AskToLearnMove"]);
+const PER_BUILD = (name) => CODE.has(name) || ROM_DATA.has(name);
 
 /**
  * Names that appear more than once, and the size that picks the right one.
@@ -116,7 +142,7 @@ for (const source of SOURCES) {
 // A data address that moved between builds would break everything downstream
 // silently, so it is an error rather than a note.
 for (const [name, addresses] of found) {
-  if (!CODE.has(name) && addresses.size > 1) {
+  if (!PER_BUILD(name) && addresses.size > 1) {
     console.error(`${name} is at different addresses in different builds; this generator assumes it is not`);
     process.exit(1);
   }
@@ -127,9 +153,10 @@ const body = [...found]
   .map(([name, addresses]) => {
     const values = [...addresses].sort((a, b) => a - b);
     const doc = `  /** ${WANTED[name]} */`;
-    if (!CODE.has(name)) return `${doc}\n  ${name}: ${hex(values[0])},`;
-    // Thumb, so the running pointer has the low bit set. One entry per build.
-    return `${doc}\n  ${name}: [${values.map((v) => hex(v | 1)).join(", ")}],`;
+    if (!PER_BUILD(name)) return `${doc}\n  ${name}: ${hex(values[0])},`;
+    // Thumb code has the low bit set in a running pointer; data does not. One
+    // entry per build.
+    return `${doc}\n  ${name}: [${values.map((v) => hex(CODE.has(name) ? v | 1 : v)).join(", ")}],`;
   })
   .join("\n");
 

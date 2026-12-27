@@ -19,8 +19,9 @@ import { follower, usable, ROUTE_STUCK } from "./route.js";
 // inside functions rather than at module scope, which is what makes it safe --
 // by the time either is called, both modules have finished evaluating.
 import { drive } from "./drive.js";
-import { slotOfMon } from "./recovery.js";
+import { sameKey, slotOfMon } from "./recovery.js";
 import { healTrip, goTo, leadWith } from "./journey.js";
+import { learnKeys, learnNote, sendOutKeys } from "./prompts.js";
 
 /** Buttons have to be released to be pressed again: the game reads edges, so a
  *  held A advances one message and then nothing. Four frames down, eight up. */
@@ -256,6 +257,9 @@ export function runner(policy, route = null, world = null) {
   let lastMon = null;
   let damageUnseen = 0;
   let blind = 0;
+  let unsure = 0;
+  /** What was pressed last frame, for a frame that cannot be judged. */
+  let held = 0;
 
   // Walking, now that the game will say where the player is standing. Holding
   // LEFT into an item ball and walking left are the same buttons and the same
@@ -277,8 +281,13 @@ export function runner(policy, route = null, world = null) {
   // Somewhere better to do this than where Start was pressed. The model picks
   // it from the places the app offers; getting there is the first thing that
   // happens, before a single blade of grass is walked into.
-  const spot = (canPlan && policy && policy.spot) || null;
+  let spot = (canPlan && policy && policy.spot) || null;
   let travelled = !spot;
+  // With no place named, one is picked from the map when the run first sees
+  // where it is standing. `attempt` moves the choice along on a retry, since
+  // the emulator is deterministic and the same plan fails the same way.
+  const attempt = (policy && policy.attempt) || 0;
+  let placed = !canPlan || (!!spot && attempt === 0);
   // The patch of grass this grind belongs in, worked out from the map once
   // the anchor is known. `patchAt` is the anchor it was computed for, so a
   // heal trip that comes back to a different tile recomputes rather than
@@ -298,6 +307,14 @@ export function runner(policy, route = null, world = null) {
   let legAt = 0;
   let swept = new Set();
   let strays = 0;
+  // Frames in a row with nobody left standing; see the party prompt below.
+  let nobody = 0;
+  // Set once the level is reached. The run is over then, but the game is
+  // usually mid-battle, so it finishes the battle before letting go.
+  let finished = null;
+  let settled = 0;
+  // Decisions made on the player's behalf that cannot be undone, in words.
+  const notes = [];
   // Set when a battle is left because something is wrong with the Pokémon
   // that is out -- hurt, spent, or knocked out. Acted on once the battle is
   // over and there is somewhere to walk to.
@@ -451,11 +468,22 @@ export function runner(policy, route = null, world = null) {
     get strangeFn() {
       return strangeFn;
     },
+    /** Permanent choices made along the way, such as a move declined. */
+    get notes() {
+      return notes.slice();
+    },
     get ticks() {
       return ticks;
     },
 
     step(state) {
+      const out = decide(state);
+      held = out.keys;
+      return out;
+    },
+  };
+
+  function decide(state) {
       const party = state && state.party;
 
       // Who this is about, found rather than indexed.
@@ -474,11 +502,28 @@ export function runner(policy, route = null, world = null) {
         want = party[targetSlot];
       }
       if (want && party) targetSlot = slotOfMon(party, want, targetSlot);
+      // Not provably the right animal this frame: its record is mid-write, and
+      // the slot number is all that is left. That number is a guess, and every
+      // decision below -- the level above all -- would be made about whoever
+      // is standing there. A CLEFAIRY sent to 17 "arrived" the instant the
+      // swap put a level 36 CHARIZARD in the slot it had just left, and the
+      // run ended with the party menu still open.
+      //
+      // The buttons are held rather than released, because letting go for one
+      // frame in the middle of a press makes it two presses.
+      if (want && sameKey(want, want) && !sameKey(party && party[targetSlot], want) && party && party[targetSlot]) {
+        if (++unsure < BLIND_PATIENCE) return { keys: held };
+        return { keys: 0, done: true, reason: `Lost track of ${want.name} in the party.` };
+      }
+      unsure = 0;
+      // Kept current, so what is being matched is how it looked a frame ago
+      // rather than how it looked before it gained ten levels and evolved.
+      if (want && party && sameKey(party[targetSlot], want)) want = party[targetSlot];
 
       if (!party || !party[targetSlot]) {
         // Hold still rather than act on a read that failed, and only give up
         // once it has failed for long enough to mean something.
-        if (++blind < BLIND_PATIENCE) return { keys: 0 };
+        if (++blind < BLIND_PATIENCE) return { keys: held };
         return { keys: 0, done: true, reason: "Lost sight of the party." };
       }
       blind = 0;
@@ -602,7 +647,22 @@ export function runner(policy, route = null, world = null) {
         needsHeal = true;
       }
       if (mon.level >= stopAtLevel) {
-        return { keys: 0, done: true, final: true, reason: `${mon.name} reached level ${mon.level}.` };
+        finished = `${mon.name} reached level ${mon.level}.`;
+      }
+      if (finished && !state.inBattle) {
+        // Levels arrive mid-battle, with a move offer and an evolution still to
+        // come. Stopping there handed back a game in the middle of a question.
+        // A second of open, unlocked overworld is what "done" looks like.
+        const free = state.fieldLocked !== true && (state.screen === undefined || state.screen === "overworld");
+        settled = free ? settled + 1 : 0;
+        if (settled > 30 || state.screen === undefined) {
+          return { keys: 0, done: true, final: true, reason: finished };
+        }
+        // A for a message in the overworld, B for a menu, nothing for a screen
+        // with no name.
+        const press = state.screen === "overworld" ? (state.fieldLocked === true ? BTN.A : 0)
+          : state.screen ? BTN.B : 0;
+        return { keys: tapping(ticks) ? press : 0 };
       }
       // With a route this is an errand rather than an ending, so the floor
       // only applies when there is nowhere to go.
@@ -643,6 +703,15 @@ export function runner(policy, route = null, world = null) {
 
       if (phase === "battle") {
         const battle = state.battle;
+
+        // A move offer comes before everything: it is the one place in a
+        // battle where the wrong button costs something permanent.
+        if (state.learn) {
+          const note = learnNote(state.learn, party);
+          if (state.learn.prompt === "forget" && note && !notes.includes(note)) notes.push(note);
+        }
+        const answer = learnKeys(state, tapping(elapsed));
+        if (answer !== null) return { keys: answer };
 
         // Whether the battle is *responding*, rather than how long it has
         // lasted.
@@ -688,40 +757,19 @@ export function runner(policy, route = null, world = null) {
         // already under the cursor. Learned by opening it and looking at it.
         if (battle && battle.menu === "party") {
           if (canHeal) needsHeal = true;
-          // "Choose a POKéMON", which the game opens by itself the moment the
-          // one that was out faints.
-          //
-          // The cursor starts on the Pokémon that just fainted, and **A on a
-          // fainted Pokémon does nothing at all**. Pressing it anyway is a
-          // frozen game, and was: a level-ten CLEFAIRY sent to grind Route 24
-          // was knocked out, the game asked who should come in, and the run
-          // pressed A at the corpse for a full minute and then reported that
-          // the battle had stopped responding. Three times in a row, every
-          // time that scenario ran.
-          //
-          // So the replacement is *chosen*. `menu.slot` is which party member
-          // the cursor is on, straight out of the game, and `fainted` is a
-          // fact about that member -- walk the one to a member the other
-          // permits, and only then press. Once the cursor is on somebody who
-          // can fight, A opens the submenu and A again takes its first entry,
-          // which is SEND OUT.
-          const open = state.menu;
-          const at = open && Number.isInteger(open.slot) ? open.slot : null;
-          if (at !== null && party[at] && party[at].fainted) {
-            const next = party.findIndex((one) => one && !one.fainted);
-            if (next < 0) {
-              // Nobody left. The next thing that happens is a white-out, and
-              // there is no press that prevents it.
-              return {
-                keys: 0,
-                done: true,
-                final: true,
-                reason: "Every Pokémon has fainted, so there is nobody left to send out.",
-              };
-            }
-            return { keys: tapping(elapsed) ? (next > at ? BTN.DOWN : BTN.UP) : 0 };
-          }
-          return { keys: tapping(elapsed) ? BTN.A : 0 };
+          // Who comes in is chosen, never confirmed blindly: see `sendOutKeys`.
+          const send = sendOutKeys(state, tapping(elapsed));
+          if (send !== null) { nobody = 0; return { keys: send }; }
+          // Nobody left. Believed only once it has held for a second, because
+          // "everyone has fainted" ends the run for good and a single frame of
+          // it has been wrong before.
+          if (++nobody < 60) return { keys: 0 };
+          return {
+            keys: 0,
+            done: true,
+            final: true,
+            reason: "Every Pokémon has fainted, so there is nobody left to send out.",
+          };
         }
 
         // Why to be somewhere else, as a reason rather than a boolean. Being
@@ -986,6 +1034,20 @@ export function runner(policy, route = null, world = null) {
         return { keys: 0 };
       }
 
+      // Nowhere was named, or the last attempt at the named place failed.
+      // Standing in a building waiting for grass to appear is how a run with
+      // no place in its plan spent six minutes and four attempts.
+      if (!placed && here && world.placesNear) {
+        placed = true;
+        const near = world.placesNear(here.map);
+        const patchHere = world.grassPatch(here.map.mapGroup, here.map.mapNum, here);
+        const pick = near.length ? near[attempt % near.length] : null;
+        if (pick && (attempt > 0 || !patchHere)) {
+          spot = world.grindSpot(pick.mapGroup, pick.mapNum);
+          travelled = !spot;
+        }
+      }
+
       // Not there yet. Walk to the spot before doing anything else -- there
       // is no point grinding in the wrong place efficiently.
       if (!travelled && here) {
@@ -1233,6 +1295,5 @@ export function runner(policy, route = null, world = null) {
       // What is deliberately absent is A: an A press in the overworld talks to
       // whoever is standing nearby, and this is meant to be left alone.
       return { keys: DIRS[dir] | BTN.B };
-    },
-  };
+  }
 }

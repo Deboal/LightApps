@@ -17,7 +17,7 @@
 
 /** Where each substructure sits, by `personality % 24`. Row `n` gives the slot
  *  holding Growth, Attacks, EVs and Misc, in that order. */
-const ORDER = [
+export const ORDER = [
   [0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 3, 1, 2], [0, 2, 3, 1], [0, 3, 2, 1],
   [1, 0, 2, 3], [1, 0, 3, 2], [2, 0, 1, 3], [3, 0, 1, 2], [2, 0, 3, 1], [3, 0, 2, 1],
   [1, 2, 0, 3], [1, 3, 0, 2], [2, 1, 0, 3], [3, 1, 0, 2], [2, 3, 0, 1], [3, 2, 0, 1],

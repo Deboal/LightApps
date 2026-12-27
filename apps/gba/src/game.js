@@ -53,6 +53,22 @@ const LAYOUT = {
   atActionMenu: SYMBOLS.HandleInputChooseAction,
   atMoveList: SYMBOLS.HandleInputChooseMove,
   atPartyMenu: SYMBOLS.WaitForMonSelection,
+  script: SYMBOLS.gBattlescriptCurrInstr,
+  scripting: SYMBOLS.gBattleScripting,
+  battleStruct: SYMBOLS.gBattleStruct,
+  moveToLearn: SYMBOLS.gMoveToLearn,
+  tasks: SYMBOLS.gTasks,
+  forgetCursor: SYMBOLS.sMoveSelectionCursorPos,
+  askToLearn: SYMBOLS.BattleScript_AskToLearnMove,
+  evolutionTask: SYMBOLS.Task_EvolutionScene,
+  screens: {
+    overworld: SYMBOLS.CB2_Overworld,
+    battle: SYMBOLS.BattleMainCB2,
+    evolution: SYMBOLS.CB2_EvolutionSceneUpdate,
+    summary: SYMBOLS.CB2_RunPokemonSummaryScreen,
+    party: SYMBOLS.CB2_UpdatePartyMenu,
+    bag: SYMBOLS.CB2_BagMenuRun,
+  },
 };
 
 const KNOWN = {
@@ -84,6 +100,9 @@ const BATTLE_TYPE_TRAINER = 1 << 3;
  *  Pokémon in a party has. */
 const SLOT = 100;
 const OFF = { nickname: 8, level: 84, hp: 86, maxHp: 88 };
+
+/** The byte of box flags; bit 1 is set on any slot that holds a Pokémon. */
+const HAS_SPECIES = 0x13;
 
 // The games store text in their own character set. Only the printable run
 // matters here: everything else in a nickname is padding.
@@ -122,10 +141,18 @@ export function partyOf(view, code) {
   const map = KNOWN[code];
   if (!map || !view) return null;
 
-  const count = view[map.partyCount - EWRAM_BASE];
-  if (!(count >= 1 && count <= 6)) return null;
+  const said = view[map.partyCount - EWRAM_BASE];
+  if (!(said >= 1 && said <= 6)) return null;
 
   const base = map.party - EWRAM_BASE;
+  // The count is not trusted downwards. The game recounts the party by zeroing
+  // this byte and adding one per Pokémon, so for a frame at a time it reads 1
+  // with six Pokémon standing there. One of those frames, landing as a lead
+  // fainted, read as "every Pokémon has fainted" and ended a run for good with
+  // five of them healthy. An occupied slot is one whose record says it holds a
+  // species, which is the same test the recount itself is making.
+  let count = said;
+  while (count < 6 && view[base + count * SLOT + HAS_SPECIES] & 2) count++;
   const read16 = (at) => view[at] | (view[at + 1] << 8);
   const party = [];
   for (let slot = 0; slot < count; slot++) {
@@ -432,6 +459,110 @@ export function inBattleOf(view, code) {
   const at = map.main + MAIN_FLAGS - IWRAM_BASE;
   if (at < 0 || at >= view.length) return null;
   return (view[at] & IN_BATTLE) !== 0;
+}
+
+const word = (view, at) =>
+  at >= 0 && at + 4 <= view.length
+    ? (view[at] | (view[at + 1] << 8) | (view[at + 2] << 16) | (view[at + 3] << 24)) >>> 0
+    : 0;
+
+/**
+ * Which screen is up, or null for one this has no name for.
+ *
+ * `gMain.callback2` is the function that draws the current screen, so it is
+ * the screen. Null is a real answer: it covers every fade and every menu not
+ * listed, and the rule it supports is that nothing presses A on a null.
+ */
+export function screenOf(iwram, code) {
+  const map = KNOWN[code];
+  if (!map || !iwram) return null;
+  const fn = word(iwram, map.main + 4 - IWRAM_BASE);
+  for (const [name, at] of Object.entries(map.screens)) if (at.includes(fn)) return name;
+  return null;
+}
+
+/** States of the evolution scene's task, from evolution_scene.c. */
+const EVO = { REPLACE_MOVE: 22, YES_NO: 4, PICKING: 6, ASK_CANCEL: 10 };
+
+/**
+ * The "delete a move to make room?" conversation, or null when it is not up.
+ *
+ * It has to be recognised rather than pressed through. The cursor starts on
+ * YES and the picker behind it starts on the first move, so the A presses
+ * that advance every other line of battle text delete a Pokémon's first move
+ * here. A CLEFAIRY reaching 17 lost POUND to FOLLOW ME that way.
+ *
+ * `prompt` is what the game is waiting on: "forget" (delete a move?), "stop"
+ * (give up on learning it?), "pick" (which one?), or "wait" while text or a
+ * fade is running and no press means anything. Evolving asks the same
+ * questions through entirely separate code, hence two halves.
+ */
+export function learnMoveOf(iwram, ewram, code) {
+  const map = KNOWN[code];
+  if (!map || !iwram || !ewram) return null;
+  const e = (address) => address - EWRAM_BASE;
+  const screen = screenOf(iwram, code);
+  const move = ewram[e(map.moveToLearn)] | (ewram[e(map.moveToLearn) + 1] << 8);
+  const cursor = ewram[e(map.forgetCursor)];
+
+  const script = word(ewram, e(map.script));
+  const base = map.askToLearn.find((at) => script >= at && script <= at + 0x20);
+  if (base !== undefined) {
+    const struct = e(word(ewram, e(map.battleStruct)));
+    const slot = struct > 0 && struct + 0x10 < ewram.length ? ewram[struct + 0x10] : 0;
+    const listening = ewram[e(map.scripting) + 0x1f] === 1 && screen === "battle";
+    const at = script - base;
+    const prompt =
+      at === 0x11 && screen === "summary" ? "pick"
+      : at === 0x11 && listening ? "forget"
+      : at === 0x20 && listening ? "stop"
+      // Text before a question still wants A. Only the questions, and the
+      // fade into the picker, are places a press can go wrong.
+      : at === 0x11 ? "wait"
+      : null;
+    return prompt ? { prompt, move, slot, cursor } : null;
+  }
+
+  const tasks = map.tasks - IWRAM_BASE;
+  for (let i = 0; i < 16; i++) {
+    const at = tasks + i * 40;
+    if (!iwram[at + 4] || !map.evolutionTask.includes(word(iwram, at))) continue;
+    const data = (n) => iwram[at + 8 + n * 2] | (iwram[at + 9 + n * 2] << 8);
+    if (data(0) !== EVO.REPLACE_MOVE) return null;
+    const step = data(6);
+    const prompt =
+      step === EVO.PICKING && screen === "summary" ? "pick"
+      : step === EVO.YES_NO && screen === "evolution"
+        ? data(8) === EVO.ASK_CANCEL ? "forget" : "stop"
+      // The fade into the picker and back. Everything else in here is text,
+      // which is waiting for the same A as any other text.
+      : step === EVO.PICKING || step === EVO.PICKING - 1 ? "wait"
+      : null;
+    return prompt ? { prompt, move, slot: data(10), cursor } : null;
+  }
+  return null;
+}
+
+/**
+ * Everything a policy is given, read in one place.
+ *
+ * The app, the headless harness and the checks each used to assemble this by
+ * hand, so a new read had to be added three times and the one that was missed
+ * behaved like the bug had never been fixed.
+ */
+export function readState(core, code) {
+  const e = ewram(core);
+  const i = iwram(core);
+  return {
+    party: partyOf(e, code),
+    inBattle: inBattleOf(i, code) === true,
+    battle: battleMenuOf(i, e, code),
+    position: positionOf(i, e, code),
+    fieldLocked: fieldLockedOf(i, code),
+    menu: partyMenuOf(e, code),
+    screen: screenOf(i, code),
+    learn: learnMoveOf(i, e, code),
+  };
 }
 
 /** A view over the running machine's work RAM. */

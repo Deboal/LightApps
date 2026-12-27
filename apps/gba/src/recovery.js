@@ -36,6 +36,12 @@ const keyOf = (mon) => {
   return `${record.personality >>> 0}/${record.otId >>> 0}`;
 };
 
+/** Whether two reads carry the same identity, whatever either has become. */
+export function sameKey(a, b) {
+  const key = keyOf(a);
+  return key !== null && key === keyOf(b);
+}
+
 /** Whether two party reads are the same animal. */
 export function sameMon(a, b) {
   const key = keyOf(a);
@@ -72,9 +78,30 @@ export function slotOfMon(party, want, fallback = 0) {
     if (keyOf(mon) === key) hits.push(at);
   });
   if (hits.length === 0) return fallback;
-  if (hits.length === 1) return hits[0];
-  // Two with the same key. Prefer the one that is also the same species, and
-  // failing that stay where we were rather than jumping to the other.
+  // The slot it was last in did not decode this frame. That is a record caught
+  // mid-write, not a Pokémon that left, so a match elsewhere is its clone.
+  if (party[fallback] && !party[fallback].record) return fallback;
+  if (hits.length === 1) {
+    const now = party[hits[0]].record.experience;
+    const was = want.record.experience;
+    return now !== undefined && was !== undefined && now < was ? fallback : hits[0];
+  }
+  // Two with the same key: clones, which this player's party really holds.
+  // Experience tells them apart and species does not. Species was the rule
+  // here until one of the pair evolved, at which point the *other* was the one
+  // that still matched and the run went off after it. Experience only ever
+  // goes up, so the same animal is the nearest one that is not below.
+  const had = want.record.experience;
+  if (had !== undefined) {
+    const grown = hits
+      .filter((at) => party[at].record.experience >= had)
+      .sort((a, b) => party[a].record.experience - party[b].record.experience);
+    if (grown.length === 0) return fallback;
+    if (grown.length === 1 || (grown.length > 1 &&
+        party[grown[0]].record.experience !== party[grown[1]].record.experience)) return grown[0];
+  }
+  // Level on experience too. Prefer the same species, and failing that stay
+  // where we were rather than jumping to the other.
   const species = hits.find((at) => party[at].record.species === want.record.species);
   if (species !== undefined) return species;
   return hits.includes(fallback) ? fallback : hits[0];
