@@ -116,6 +116,11 @@ const REAL = [
   check("a level above a hundred is refused", partyOf(overLevelled, "BPRE") === null);
 
   check("no view at all is refused", partyOf(null, "BPRE") === null);
+  // The game recounts by zeroing the byte and adding one per Pokémon.
+  const recount = machine(REAL);
+  REAL.forEach((_, i) => { recount[PARTY - EWRAM_BASE + i * SLOT + 0x13] = 2; });
+  recount[COUNT - EWRAM_BASE] = 1;
+  check("a count caught mid-recount does not lose five Pokémon", partyOf(recount, "BPRE")?.length === 6);
 }
 
 // The battle flag. This one is read out of IWRAM and, unlike the party, has
@@ -310,7 +315,11 @@ const REAL = [
 // it is the shape everything downstream assumes -- an array for code, a number
 // for data -- and that the one address that was wrong is not in it.
 {
-  const code = ["HandleInputChooseAction", "HandleInputChooseMove", "WaitForMonSelection"];
+  const code = ["HandleInputChooseAction", "HandleInputChooseMove", "WaitForMonSelection",
+    "Task_EvolutionScene", "CB2_Overworld", "BattleMainCB2", "CB2_EvolutionSceneUpdate",
+    "CB2_RunPokemonSummaryScreen", "CB2_UpdatePartyMenu", "CB2_BagMenuRun"];
+  // Script bytes: per build like code, but data, so no Thumb bit to expect.
+  const scripts = ["BattleScript_AskToLearnMove"];
   check(
     "every code symbol is a list of builds",
     code.every((name) => Array.isArray(SYMBOLS[name]) && SYMBOLS[name].length >= 1)
@@ -322,7 +331,7 @@ const REAL = [
   check(
     "every data symbol is a single address",
     Object.entries(SYMBOLS)
-      .filter(([name]) => !code.includes(name))
+      .filter(([name]) => !code.includes(name) && !scripts.includes(name))
       .every(([, address]) => typeof address === "number" && address > 0x02000000)
   );
   check("the party cursor is nine bytes into the party menu", PARTY_MENU_SLOT === SYMBOLS.gPartyMenu + 9);

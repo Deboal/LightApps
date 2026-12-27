@@ -153,7 +153,9 @@ async function scenario({ name, monName, levels }) {
   // only thing a menu cannot fake.
   const before = after.position;
   let walked = false;
-  for (const way of [BTN.LEFT, BTN.RIGHT, BTN.UP, BTN.DOWN]) {
+  // Ending inside a battle is not walkable. It used to count, and since every
+  // level arrives inside a battle that made this pass whatever happened.
+  for (const way of after.inBattle ? [] : [BTN.LEFT, BTN.RIGHT, BTN.UP, BTN.DOWN]) {
     for (let i = 0; i < 30; i++) machine.step(way | BTN.B);
     for (let i = 0; i < 10; i++) machine.step(0);
     const nowAt = machine.look();

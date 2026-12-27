@@ -64,21 +64,7 @@ export async function boot({ rom, save, code = "BPRE" }) {
     /** Everything the app reads, read the same way. Views are rebuilt every
      *  call because WebAssembly memory moves when it grows. */
     look() {
-      const ewram = game.ewram(core);
-      const iwram = game.iwram(core);
-      return {
-        party: game.partyOf(ewram, code),
-        inBattle: game.inBattleOf(iwram, code) === true,
-        battle: game.battleMenuOf(iwram, ewram, code),
-        position: game.positionOf(iwram, ewram, code),
-        // Whether the game has the controls. The policy uses it to tell a
-        // message box from a wall, so the headless runner has to hand it over
-        // too or it gets the app's old behaviour and none of the fix.
-        fieldLocked: game.fieldLockedOf(iwram, code),
-        // The party menu's own entries. Without this a switch is back to
-        // pressing A at each one to find out which is SWITCH.
-        menu: game.partyMenuOf(ewram, code),
-      };
+      return game.readState(core, code);
     },
 
     /**

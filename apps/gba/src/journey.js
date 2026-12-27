@@ -19,6 +19,7 @@ import { bestMove, spent } from "./policy.js";
 import { pathToAny, path, edgeTiles, DIR } from "./world.js";
 import { MENU } from "./game.js";
 import { sameMon, slotOfMon } from "./recovery.js";
+import { learnKeys, sendOutKeys } from "./prompts.js";
 
 /** Frames to keep pressing towards a tile before calling it blocked. A step is
  *  sixteen frames and a turn on the spot eight, so ninety is many steps' worth
@@ -64,7 +65,14 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
   for (let frame = 0; frame < limit; frame++) {
     if (!state || !state.inBattle) return { ok: true, frames: frame };
     const on = beat(frame);
+    const answer = learnKeys(state, on);
+    if (answer !== null) { state = yield answer; continue; }
     const battle = state.battle;
+    if (battle && battle.menu === "party") {
+      const send = sendOutKeys(state, on);
+      state = yield send === null ? 0 : send;
+      continue;
+    }
     const active = battle && Number.isInteger(battle.active) ? battle.active : 0;
     const party = state.party || [];
     const fighter = party[active] || party[0];
@@ -78,7 +86,7 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
     // No menu read means this build's battle addresses are unknown, and the
     // only honest move is A -- which takes the first move rather than the
     // best one. That is a worse fight, not a broken one.
-    if (!battle || !battle.menu || battle.menu === "party") {
+    if (!battle || !battle.menu) {
       state = yield on ? BTN.A : 0;
       continue;
     }

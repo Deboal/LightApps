@@ -30,3 +30,17 @@ GBA_ROM=/path/to/rom.gba GBA_SAV=/path/to/save.sav node apps/gba/checks/live-che
 ```
 
 `PLAYWRIGHT` and `CHROMIUM` can override where those are found.
+
+## The two that matter most
+
+```sh
+# The costly prompts, asked by the real game: a fifth move, an evolution, a
+# faint. Staged to the frame before, so each takes under a minute.
+GBA_ROM=... GBA_SAV=... node apps/gba/checks/prompt-checks.mjs [decline|upgrade|evolve|faint]
+
+# What a player does: load, type a sentence, approve, watch it finish. Only the
+# planner's answer is stubbed. Needs the server above.
+GBA_ROM=... GBA_SAV=... node apps/gba/checks/autoplay-browser-checks.mjs NIDORAN 1
+```
+
+`prompt-unit-checks.mjs` covers the same decisions with no ROM.

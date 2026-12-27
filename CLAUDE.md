@@ -122,6 +122,21 @@ all: a trainer cannot be fled, the game says so, and without that the walker
 pressed RUN at the Nugget Bridge for a full minute and then reported that the
 battle had stopped responding.
 
+**A frame that cannot be read is not a frame to decide on.** Three separate
+failures were one frame long: the party count reads 1 while the game recounts
+it ("every Pokémon has fainted"), a record mid-write hides the Pokémon being
+trained ("reached level 36", said of whoever stood in its old slot), and a
+clone answers to its twin's identity. Hold the last buttons and look again.
+
+**A is not a safe default.** It is right for text and wrong for a question.
+`prompts.js` owns the two in a battle that cost something -- the move being
+deleted and who comes in next -- and both the grinder and the walk to a Centre
+ask it first. `screenOf` names the screen that is up; null means press nothing.
+
+**Every caller reads through `readState`.** The app, the harness and the checks
+each used to assemble the state by hand, and the one that was missed behaved as
+if the fix had never shipped.
+
 ## Playing it headless
 
 `node gba/tools/autoplay/play.mjs --rom X.gba --sav Y.sav --mon NAME --to 40`

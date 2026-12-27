@@ -149,5 +149,46 @@ const party = (...members) => members;
   check("a stop with no reason still reads as one", nothing.reason === "Stopped.", JSON.stringify(nothing));
 }
 
+// -- clones ------------------------------------------------------------------
+// This player's party really holds two Pokémon with one identity. Every case
+// here was a run following the wrong one.
+{
+  const twin = (name, species, experience) => {
+    const m = mon(name, { personality: 77, otId: 5, species });
+    m.record.experience = experience;
+    return m;
+  };
+  const other = mon("BEEDRILL");
+  const want = twin("CHARMELEON", 5, 42000);
+  const clone = twin("CHARMELEON", 5, 17000);
+  check("a clone with less experience is not it", slotOfMon([clone, other, want], want, 2) === 2);
+  check(
+    "evolving does not hand the run to the clone that did not",
+    slotOfMon([twin("CHARIZARD", 6, 43000), other, clone], want, 0) === 0
+  );
+  const torn = { ...want, record: null };
+  check("a frame that will not decode is not a departure", slotOfMon([torn, other, clone], want, 0) === 0);
+  check("a clone is never the answer when it is the only match", slotOfMon([other, clone], want, 0) === 0);
+  check("training the lower twin finds the lower twin", slotOfMon([want, other, clone], clone, 0) === 2);
+}
+
+// -- the frame that ended runs -------------------------------------------------
+// "It switched my Pokémon and then froze." For a frame after a swap the target's
+// record does not decode, its old slot holds something far past the goal, and
+// the run announced it was finished with the party menu still open.
+{
+  const { runner } = await import("../src/policy.js");
+  const small = mon("CLEFAIRY", { level: 15 });
+  const big = mon("CHARIZARD", { level: 36 });
+  for (const m of [small, big]) { m.hp = m.maxHp; m.record.experience = m.level * 1000; m.record.moves = [{ id: 1, pp: 10 }]; }
+  const run = runner({ slot: 1, stopAtLevel: 20 });
+  const at = (p) => ({ party: p, inBattle: false, position: null, screen: "party" });
+  run.step(at([big, small]));
+  const torn = run.step(at([{ ...small, record: null }, big]));
+  check("a frame that hides the target does not finish the run", !torn.done, JSON.stringify(torn));
+  const next = run.step(at([small, big]));
+  check("and the run is still following it afterwards", !next.done, JSON.stringify(next));
+}
+
 console.log(failures ? `\n${failures} failed` : "\nall good");
 process.exit(failures ? 1 : 0);

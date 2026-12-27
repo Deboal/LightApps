@@ -1389,6 +1389,15 @@ function AutoPanel({ party, atlas, position, auto, route: healRoute, recording, 
                 <p style={{ fontSize: 13, lineHeight: 1.5, margin: 0 }}>
                   <strong>{auto.policy.name}</strong> stopped: {auto.done}
                 </p>
+                {/* Choices it made that cannot be taken back, so they are never
+                    a surprise found later on a summary screen. */}
+                {auto.notes && auto.notes.length > 0 && (
+                  <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: 12, lineHeight: 1.6 }}>
+                    {auto.notes.map((note, i) => (
+                      <li key={i}>{note}</li>
+                    ))}
+                  </ul>
+                )}
                 {/* What it tried before giving up. A run that picked itself up
                     three times and hit the same wall each time is a different
                     thing from one that stopped once, and the difference is the
@@ -1432,6 +1441,7 @@ function AutoPanel({ party, atlas, position, auto, route: healRoute, recording, 
                 value={prompt}
                 onChange={(event) => setPrompt(event.target.value)}
                 placeholder="Grind Pikachu to level 30"
+                aria-label="What should it do?"
                 style={{ ...panel, width: "100%", padding: "12px", fontSize: 15, color: "inherit", boxSizing: "border-box" }}
               />
               <Button
@@ -2272,7 +2282,10 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
       const { reason, slot } = next;
 
       last.stops = [...last.stops, reason];
-      last.run = runner({ ...last.policy, slot }, routeRef.current, last.atlas);
+      last.notes = [...(last.notes || []), ...last.run.notes];
+      // `attempt` moves a retry to different ground: the same plan from the
+      // same tile fails the same way, because the emulator is deterministic.
+      last.run = runner({ ...last.policy, slot, attempt: next.attempt }, routeRef.current, last.atlas);
       last.frame = 0;
       last.slot = slot;
       // Two seconds of B, tapped rather than held: B closes a menu on the way
@@ -2300,7 +2313,7 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
       applySpeed();
       setAuto((prev) =>
         prev
-          ? { ...prev, running: false, phase: last.run.phase, mode: last.run.mode, battles: last.run.battles, mon: last.mon, done: reason || "Stopped.", stops: last.stops || [] }
+          ? { ...prev, running: false, phase: last.run.phase, mode: last.run.mode, battles: last.run.battles, mon: last.mon, done: reason || "Stopped.", stops: last.stops || [], notes: [...(last.notes || []), ...last.run.notes] }
           : prev
       );
     },
@@ -2463,29 +2476,7 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
           }
 
           if (seen && seen[drive.slot]) drive.mon = seen[drive.slot];
-          const iwram = game.iwram(core);
-          const ewram = game.ewram(core);
-          const out = drive.run.step({
-            frame: drive.frame++,
-            party: seen,
-            inBattle: game.inBattleOf(iwram, drive.code) === true,
-            // Which battle menu is up and where its cursor sits, so a move
-            // can be chosen rather than whichever one happens to be first.
-            battle: game.battleMenuOf(iwram, ewram, drive.code),
-            // Where the player is standing, which is how the runner tells
-            // being blocked by an item ball from walking. Null is fine: it
-            // falls back to turning on the clock alone.
-            position: game.positionOf(iwram, ewram, drive.code),
-            // Whether the game has the controls -- a script, a cutscene, or a
-            // message box. This is the direct answer to the question every
-            // freeze reported here has really been asking, and null when the
-            // cartridge is not one whose layout is known.
-            fieldLocked: game.fieldLockedOf(iwram, drive.code),
-            // What the party menu is offering, so a switch can read the
-            // entries instead of pressing A at each one to find out. That
-            // search is what gave somebody's Charizard a Moon Stone.
-            menu: game.partyMenuOf(ewram, drive.code),
-          });
+          const out = drive.run.step({ ...game.readState(core, drive.code), frame: drive.frame++ });
           keys = out.keys;
           if (out.done) {
             // `final` means the run is over on purpose: the level was reached,
@@ -2584,6 +2575,7 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
                   mon: running.mon,
                   menuBlind: running.run.menuBlind,
                   strangeFn: running.run.strangeFn,
+                  notes: [...(running.notes || []), ...running.run.notes],
                 }
               : prev
           );
