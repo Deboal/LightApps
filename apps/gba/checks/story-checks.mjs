@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { atlas } from "../src/atlas.js";
 import { BTN } from "../src/buttons.js";
 import { drive } from "../src/drive.js";
-import { access, throughBattle, walkPath } from "../src/journey.js";
+import { access, goTo, throughBattle, walkPath } from "../src/journey.js";
 import { prepare, problemsWith, stepText, planRunner } from "../src/plan.js";
 import { STORY, chainTo, goalOf, openings, supposing } from "../src/story.js";
 import { world } from "../src/world.js";
@@ -120,6 +120,56 @@ const fightAs = (battle) => {
 check("one far weaker is run from", fightAs({ ghost: null }).has(BTN.RIGHT) || fightAs({ ghost: null }).has(BTN.DOWN));
 check("but not the ghost on the stairs, which would only come back", [...fightAs({ ghost: "shown" })].every((k) => k === 0 || k === BTN.A));
 check("a ghost with no name is always run from", !fightAs({ ghost: "hidden" }).has(BTN.A));
+
+// -- a crowded road. Somebody steps in front every few tiles of Route 13, a
+// dozen in all. Eight used to be taken for a guard, and the only way on was shut.
+{
+  const from = spot("Route13", 62, 5);
+  const target = { ...map("Route14") };
+  let here = { ...from };
+  let held = 0;
+  let moves = 0;
+  let person = null;
+  let since = 0;
+  const been = new Set();
+  let crowd = 0;
+  const trip = drive(() => goTo(W, target), { budget: 60 * 60 * 20 });
+  const grid = W.gridOf(target.mapGroup, target.mapNum) && W.gridOf(from.map.mapGroup, from.map.mapNum);
+  let out = null;
+  for (let f = 0; f < 60 * 60 * 10 && !out; f++) {
+    const o = trip.step({ ...save(here, [0x54]), inBattle: false, fieldLocked: false, frame: f });
+    if (o.done) { out = o.result; break; }
+    const d = [BTN.DOWN, BTN.UP, BTN.LEFT, BTN.RIGHT].findIndex((b) => o.keys & b);
+    if (d < 0) { held = 0; continue; }
+    if (++held < 8) continue;
+    const [dx, dy] = [[0, 1], [0, -1], [-1, 0], [1, 0]][d];
+    const to = { ...here, x: here.x + dx, y: here.y + dy };
+    if (to.x < 0) { here = { x: 23, y: to.y, map: map("Route14") }; continue; }
+    if (moves >= 4 && crowd < 12) { person = `${to.x},${to.y}`; moves = 0; crowd++; since = f; }
+    if (f - since > 300) person = null; // they wander off
+    if (person === `${to.x},${to.y}` || !grid.at(to.x, to.y)) continue;
+    here = to; held = 0;
+    if (!been.has(`${to.x},${to.y}`)) moves++;
+    been.add(`${to.x},${to.y}`);
+  }
+  check("a crowd is not a guard, and does not shut the road", crowd === 12 && out && out.ok, `${crowd} people, ${out && (out.reason || "got there")}`);
+}
+
+// -- "no way" is final only if there never was one. A way that was there a
+// minute ago is blocked, and blocked is worth another go.
+{
+  const from = spot("Route13", 62, 5);
+  const stuck = drive(() => goTo(W, map("Route14")));
+  const never = drive(() => goTo(W, map("FuchsiaCity")));
+  let a = null, b = null;
+  for (let f = 0; f < 60 * 60 && !(a && b); f++) {
+    const seen = { inBattle: false, fieldLocked: false, frame: f };
+    if (!a) { const o = stuck.step({ ...save(from, [0x54]), ...seen }); if (o.done) a = o.result; }
+    if (!b) { const o = never.step({ ...save(lavender), ...seen }); if (o.done) b = o.result; }
+  }
+  check("being hemmed in is worth another go", a && !a.ok && !a.unreachable, a && a.reason);
+  check("and there being no road is not", b && !b.ok && b.unreachable, b && b.reason);
+}
 
 // -- a milestone is a step like any other
 {

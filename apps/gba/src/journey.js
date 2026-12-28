@@ -418,6 +418,9 @@ export function* goTo(world, target, { hops = 24, patience = PATIENCE, careful =
   let wasted = 0;
   let before = null;
   const stuckOn = new Map();
+  // Maps shut on a hunch, as opposed to by the story.
+  const guessed = new Set();
+  let nearest = Infinity;
 
   for (let hop = 0; hop < 400 && wasted < hops; hop++) {
     let state = yield 0;
@@ -455,11 +458,20 @@ export function* goTo(world, target, { hops = 24, patience = PATIENCE, careful =
     if (!plan) {
       // Once more a moment later: "no way" may be one frame's opinion.
       if (lost++ < 2) { yield* settle(30); before = null; continue; }
+      // A hunch that leaves no way at all was wrong.
+      if (guessed.size) { for (const at of guessed) shut.delete(at); guessed.clear(); stuckOn.clear(); lost = 0; continue; }
       if (refused.size && forgiven < 3) { refused.clear(); forgiven += 1; yield* settle(60); continue; }
       const name = targets[0].name || (world.mapAt(targets[0].mapGroup, targets[0].mapNum) || {}).name;
+      // There was a way when this set out, so something is in it. That is
+      // worth trying again; there never having been one is not.
+      if (nearest < Infinity) return { ok: false, reason: `something is in the way to ${name || "there"}`, at: here };
       return { ok: false, reason: `there is no way to walk to ${name || "there"} from here`, unreachable: true, at: here };
     }
     lost = 0;
+    // Getting nearer is not being turned back. Route 13 has ten people along
+    // it, and bumping into eight of them used to shut Route 14. Patience
+    // starts again too: it is for one place, not for the whole of a trip.
+    if (plan.steps < nearest) { nearest = plan.steps; stuckOn.clear(); forgiven = 0; }
     if (plan.steps === 0) return { ok: true, at: here, target: plan.target };
 
     // In a lift. Which floor is outside the door is up to its buttons, so
@@ -485,7 +497,7 @@ export function* goTo(world, target, { hops = 24, patience = PATIENCE, careful =
           // a scripted turn-back rather than somebody in the way.
           if (times >= 8 && plan.to && here.map && !targets.some((t) => onMap(here, t))) {
             const at = world.indexOf(plan.to.mapGroup, plan.to.mapNum);
-            if (at >= 0 && !shut.has(at)) { shut.add(at); refused.clear(); stuckOn.delete(map); }
+            if (at >= 0 && !shut.has(at)) { shut.add(at); guessed.add(at); refused.clear(); stuckOn.delete(map); }
           }
           continue;
         }
