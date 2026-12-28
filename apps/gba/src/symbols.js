@@ -36,6 +36,8 @@ export const SYMBOLS = {
   gMoveToLearn: 0x02024022,
   /** how many of them are real */
   gPlayerPartyCount: 0x02024029,
+  /** the other side; the first of them is the wild Pokémon in front of you */
+  gEnemyParty: 0x0202402c,
   /** the six hundred bytes the whole policy is judged from */
   gPlayerParty: 0x02024284,
   /** which pocket is open and where its cursor is */

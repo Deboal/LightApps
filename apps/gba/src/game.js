@@ -59,6 +59,7 @@ const LAYOUT = {
   moveToLearn: SYMBOLS.gMoveToLearn,
   battleMons: SYMBOLS.gBattleMons,
   outcome: SYMBOLS.gBattleOutcome,
+  enemyParty: SYMBOLS.gEnemyParty,
   bagMenu: SYMBOLS.gBagMenuState,
   saveBlock2: SYMBOLS.gSaveBlock2Ptr,
   tasks: SYMBOLS.gTasks,
@@ -177,6 +178,9 @@ export function partyOf(view, code) {
       hp,
       maxHp,
       fainted: hp === 0,
+      // The six numbers as the game last worked them out, HP first. Effort
+      // earned since then is in the record and not in these.
+      stats: [maxHp, read16(at + 90), read16(at + 92), read16(at + 94), read16(at + 96), read16(at + 98)],
       // The encrypted half: species, moves, PP, EVs, IVs. Null when the
       // checksum disagrees, which is a record caught mid-write rather than a
       // reason to throw away the plain fields that did read cleanly.
@@ -547,6 +551,18 @@ export function learnMoveOf(iwram, ewram, code) {
   return null;
 }
 
+/** The wild Pokémon in front of the player, whole -- nature and IVs included.
+ *  Only means anything during a wild battle; it is left over otherwise. */
+export function foeOf(ewram, code) {
+  const map = KNOWN[code];
+  if (!map || !ewram) return null;
+  const at = map.enemyParty - EWRAM_BASE;
+  const record = decode(ewram, at);
+  const level = ewram[at + OFF.level];
+  if (!record || !(level >= 1 && level <= 100)) return null;
+  return { slot: 0, name: decodeName(ewram.subarray(at + OFF.nickname, at + OFF.nickname + 10)), level, record };
+}
+
 const half = (view, at) => view[at] | (view[at + 1] << 8);
 
 /** One side of a battle, live. The party record says what a Pokémon is; this
@@ -614,8 +630,13 @@ export function bagOf(iwram, ewram, code) {
   };
 }
 
+/** The eight badges, one flag each from here. */
+const FLAG_BADGES = 0x820;
+
 /** Whether the Saffron guards have been given their tea. */
 const FLAG_GOT_TEA = 0x2a6;
+/** Set once the S.S. Anne has left Vermilion, which it does for good. */
+const FLAG_SHIP_GONE = 0x087;
 const FLAGS = 0xee0;
 
 /** One of the game's story flags, or null when the save is not readable. */
@@ -636,6 +657,9 @@ export function flagOf(iwram, ewram, code, flag) {
 export function readState(core, code) {
   const e = ewram(core);
   const i = iwram(core);
+  const flag = (id) => flagOf(i, e, code, id) === true;
+  let badges = 0;
+  for (let b = 0; b < 8; b++) if (flag(FLAG_BADGES + b)) badges |= 1 << b;
   return {
     party: partyOf(e, code),
     inBattle: inBattleOf(i, code) === true,
@@ -645,7 +669,12 @@ export function readState(core, code) {
     menu: partyMenuOf(e, code),
     screen: screenOf(i, code),
     learn: learnMoveOf(i, e, code),
-    tea: flagOf(i, e, code, FLAG_GOT_TEA) === true,
+    tea: flag(FLAG_GOT_TEA),
+    sailed: flag(FLAG_SHIP_GONE),
+    /** A bit a badge, Boulder first. */
+    badges,
+    /** Any story flag. Good for this frame only: it reads live memory. */
+    flag,
     fight: fightOf(e, code),
     bag: bagOf(i, e, code),
     code,

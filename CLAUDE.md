@@ -139,8 +139,8 @@ if the fix had never shipped.
 
 ## Plans: how a sentence becomes play
 
-`gba-policy` turns a sentence into a list of steps from five verbs -- go, heal,
-lead, train, catch -- plus `cannot`, for the part it will not do. `plan.js`
+`gba-policy` turns a sentence into a list of steps from six verbs -- go, heal,
+lead, train, evs, catch -- plus `cannot`, for the part it will not do. `plan.js`
 carries the list out. The order for adding a verb is fixed: teach `plan.js` to
 do it *and to check it happened* (`went`), then `problemsWith`, then the
 function's schema and prompt. The other way round and the model asks for
@@ -164,6 +164,25 @@ to be pressed. Asking only which maps touch sent every trip from Route 6 into
 Saffron's guards, and six of nine destinations failed. `tools/gen-world.mjs`
 and `tools/gen-wild.mjs` make the data, and a tileset or table that does not
 parse is an error there rather than ordinary floor.
+
+## What is in the world, and what is left of it
+
+`assets/atlas.json` (`tools/gen-atlas.mjs`) is every trainer, item, hidden
+item, shop and gift in the game with the flag the game sets when it is done
+with, found by following each person's script through its gotos. `atlas.js`
+reads it against the running save. The Map screen draws that survey, and what
+it lights up is the route search itself, so it cannot promise somewhere the
+autoplayer cannot go.
+
+- What a player can get past is `access(world, state)` in `journey.js`: closed
+  story gates and whether trees can be cut. Pass it to every route question.
+  A new ability belongs there and nowhere else.
+- `evs.js` has the effort and IV arithmetic, checked against stats read off a
+  real cartridge. The game banks effort after a battle and adds it to the
+  stats only at the next level, so the two disagree in between and both are
+  right.
+- A place is ranked by whether the Pokémon would win there as well as by what
+  it gives, and two knockouts in one place is a reason to leave it.
 
 ## Playing it headless
 

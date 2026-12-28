@@ -147,7 +147,7 @@ export function world(meta, tiles) {
    * ("group/num:x,y"), `avoid` is whole maps not to enter. Returns the search
    * itself, for `travel` to read a path out of or `reach` to read distances.
    */
-  const search = (here, { blocked = null, avoid = null, done = null } = {}) => {
+  const search = (here, { blocked = null, avoid = null, done = null, cut = false } = {}) => {
     const start = indexOf(here.map.mapGroup, here.map.mapNum);
     const first = start < 0 ? null : cellsOf(start);
     if (!first) return null;
@@ -178,7 +178,7 @@ export function world(meta, tiles) {
         if (came[next] !== -1) return false;
         if (toIndex !== index && avoid && avoid.has(toIndex)) return false;
         if (!forced && !t.open(j)) return false;
-        if (t.things.has(j)) return false;
+        if (t.things.has(j) && !(cut && t.things.get(j) === "tree")) return false;
         if (blocked && blocked.has(`${t.m.g}/${t.m.n}:${tx},${ty}`)) return false;
         // The game's rule: 0 joins anything, 15 is a bridge that keeps
         // whatever height you came at, and otherwise heights must agree.
@@ -249,10 +249,13 @@ export function world(meta, tiles) {
       const index = indexOf(t.mapGroup, t.mapNum);
       if (index >= 0) wanted.set(t.x === undefined ? `${index}` : `${index}:${t.x},${t.y}`, t);
     }
-    const found = search(here, {
-      ...options,
+    const look = (cut) => search(here, {
+      ...options, cut,
       done: (index, x, y) => wanted.has(`${index}:${x},${y}`) || wanted.has(`${index}`),
     });
+    // Round a tree rather than through it wherever there is a way round.
+    let found = look(false);
+    if (options.cut && (!found || found.hit < 0)) found = look(true);
     if (!found || found.hit < 0) return null;
     const start = indexOf(here.map.mapGroup, here.map.mapNum);
     const end = mapOfNode(found.hit);
@@ -270,7 +273,50 @@ export function world(meta, tiles) {
       const i = n - bases[start];
       legs.push({ x: i % cellsOf(start).w, y: (i / cellsOf(start).w) | 0 });
     }
-    return { tiles: legs, press, to, steps: nodes.length, target };
+    const mine = cellsOf(start);
+    const trees = legs.filter((t) => mine.things.get(t.y * mine.w + t.x) === "tree");
+    return { tiles: legs, press, to, steps: nodes.length, target, trees };
+  };
+
+  /** The whole search, to ask about any tile: `steps(index, x, y)` is how far
+   *  it is or -1, and `any(index)` is whether that map is entered at all. */
+  const reached = (here, options = {}) => {
+    const found = search(here, options);
+    if (!found) return null;
+    const steps = (index, x, y) => {
+      const c = cellsOf(index);
+      if (!c || x < 0 || y < 0 || x >= c.w || y >= c.h) return -1;
+      const n = bases[index] + y * c.w + x;
+      return found.came[n] === -1 ? -1 : found.far[n];
+    };
+    const entered = new Map();
+    const any = (index) => {
+      if (!entered.has(index)) {
+        const c = cellsOf(index);
+        let yes = false;
+        for (let i = 0; c && i < c.w * c.h && !yes; i++) yes = found.came[bases[index] + i] !== -1;
+        entered.set(index, yes);
+      }
+      return entered.get(index);
+    };
+    return { steps, any };
+  };
+
+  /** One map for drawing: its size, and what kind of ground each tile is. */
+  const ground = (index) => {
+    const c = cellsOf(index);
+    if (!c) return null;
+    const grid = gridOf(c.m.g, c.m.n);
+    return {
+      width: c.w, height: c.h,
+      at: (x, y) => {
+        const i = y * c.w + x;
+        if (c.things.has(i)) return c.things.get(i);
+        if (c.warps.has(i)) return "door";
+        if (c.ledge.has(i)) return "ledge";
+        return grid.isGrass(x, y) ? "grass" : c.open(i) ? "open" : "wall";
+      },
+    };
   };
 
   /** Steps from a position to every map that can be walked to, by map index,
@@ -382,8 +428,8 @@ export function world(meta, tiles) {
    * the other half of whether somewhere is worth training. Somewhere with no
    * way to one is somewhere a run cannot recover from, so it is left out.
    */
-  const placesNear = (here, { code = null, avoid = null, limit = 40 } = {}) => {
-    const found = search(here, { avoid });
+  const placesNear = (here, { code = null, avoid = null, cut = false, limit = 40 } = {}) => {
+    const found = search(here, { avoid, cut });
     if (!found) return [];
     const inCentre = new Set(meta.centres.map((c) => c.map));
     const out = [];
@@ -426,7 +472,7 @@ export function world(meta, tiles) {
       .slice(0, limit)
       .map((p) => {
         const from = { x: p.spot.x, y: p.spot.y, map: p.spot };
-        const to = search(from, { avoid, done: (index) => inCentre.has(index) });
+        const to = search(from, { avoid, cut, done: (index) => inCentre.has(index) });
         return { ...p, centre: to && to.hit >= 0 ? to.far[to.hit] : null };
       })
       .filter((p) => p.centre !== null);
@@ -468,7 +514,7 @@ export function world(meta, tiles) {
   };
 
   return {
-    meta, covers, mapAt, gridOf, travel, reach, mapsNear, standAt,
+    meta, covers, mapAt, gridOf, travel, reach, reached, ground, mapsNear, standAt,
     grassOn, place, indexOf, placesNear, grindSpot, grassPatch, centreInside,
   };
 }

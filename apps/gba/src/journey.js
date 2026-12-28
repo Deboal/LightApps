@@ -137,10 +137,11 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
  * Pokémon that will interrupt halfway. So the plan is a proposal: press
  * towards the next tile, and only advance when the player is actually on it.
  */
-export function* walkPath(tiles, { patience = PATIENCE, onStep = null } = {}) {
+export function* walkPath(tiles, { patience = PATIENCE, onStep = null, trees = [] } = {}) {
   let index = 0;
   let tries = 0;
   let held = 0;
+  let cuts = 0;
   let state = yield 0;
 
   while (index < tiles.length) {
@@ -182,6 +183,15 @@ export function* walkPath(tiles, { patience = PATIENCE, onStep = null } = {}) {
       continue;
     }
     held = 0;
+    // A tree that is really there has refused the step by now. One already
+    // cut this visit has not, and is walked over like anything else.
+    if (tries === 26 && cuts < 3 && trees.some((t) => t.x === next.x && t.y === next.y)) {
+      cuts += 1;
+      yield* cutDown(towards(here, next));
+      tries = 0;
+      state = yield 0;
+      continue;
+    }
     if (away > 1 && !jump) {
       // Knocked off the plan — a warp, or a ledge that only goes one way.
       return { ok: false, reason: "left the planned path", at: here, index };
@@ -207,12 +217,43 @@ const SAFFRON_GATES = [
 /** Maps not worth routing through, given what the player has done so far. */
 export function closedTo(world, state) {
   const closed = new Set();
-  if (state && state.tea) return closed;
-  for (const name of SAFFRON_GATES) {
+  const shut = state && state.tea ? [] : [...SAFFRON_GATES];
+  if (state && state.sailed) shut.push("SSAnne_Exterior");
+  for (const name of shut) {
     const at = world.meta.maps.findIndex((m) => m.name === name);
     if (at >= 0) closed.add(at);
   }
   return closed;
+}
+
+/** Whether a tree can be cut down: somebody knows CUT, and the second badge
+ *  is what lets it be used outside a battle. */
+export const canCut = (state) =>
+  !!state && !!(state.badges & 2) &&
+  (state.party || []).some((mon) => mon.record && mon.record.moves.some((m) => m.id === 15));
+
+/** What this player can and cannot get past, as options for a route search. */
+export const access = (world, state) => ({ avoid: closedTo(world, state), cut: canCut(state) });
+
+/**
+ * Cut down the tree in front. `way` is towards it.
+ *
+ * The one place this walks up to something and says yes. The tree asks "would
+ * you like to CUT it?" with YES under the cursor, and the caller has already
+ * looked up that a tree is what is there, so A here is an answer and not a
+ * guess.
+ */
+export function* cutDown(way) {
+  yield* tap(way, { press: 4, then: 16 });
+  let asked = false;
+  let quiet = 0;
+  for (let frame = 0; frame < 60 * 15; frame++) {
+    const state = yield beat(frame, { on: 4, cycle: 24 }) && quiet === 0 ? BTN.A : 0;
+    if (state && state.inBattle) return { ok: false, reason: "a battle started" };
+    if (state && state.fieldLocked === true) { asked = true; quiet = 0; }
+    else if (asked && ++quiet > 24) return { ok: true };
+  }
+  return { ok: false, reason: "the tree would not be cut" };
 }
 
 /**
@@ -233,6 +274,8 @@ export function* goTo(world, target, { hops = 24, patience = PATIENCE } = {}) {
   const targets = [].concat(target);
   const refused = new Set();
   let shut = null;
+  let tea = false;
+  let cut = false;
   let forgiven = 0;
   let wasted = 0;
   let before = null;
@@ -252,13 +295,18 @@ export function* goTo(world, target, { hops = 24, patience = PATIENCE } = {}) {
       if (!free.ok) return { ...free, at: here };
       continue;
     }
+    // Being able to is only ever learned, never unlearned: a frame in which
+    // the save cannot be read says "no badges, nobody knows CUT", and a whole
+    // trip should not be planned on one.
     if (!shut) shut = closedTo(world, state);
+    if (state.tea && !tea) { tea = true; for (const at of closedTo(world, {})) shut.delete(at); }
+    cut = cut || canCut(state);
 
     if (before && sameSpot(here, before)) wasted += 1;
     else wasted = 0;
     before = here;
 
-    const plan = world.travel(here, targets, { blocked: refused, avoid: shut });
+    const plan = world.travel(here, targets, { blocked: refused, avoid: shut, cut });
     if (!plan) {
       if (refused.size && forgiven < 3) { refused.clear(); forgiven += 1; yield* settle(60); continue; }
       const name = targets[0].name || (world.mapAt(targets[0].mapGroup, targets[0].mapNum) || {}).name;
@@ -267,7 +315,7 @@ export function* goTo(world, target, { hops = 24, patience = PATIENCE } = {}) {
     if (plan.steps === 0) return { ok: true, at: here, target: plan.target };
 
     if (plan.tiles.length) {
-      const walked = yield* walkPath(plan.tiles, { patience });
+      const walked = yield* walkPath(plan.tiles, { patience, trees: plan.trees });
       if (!walked.ok) {
         if (walked.blocked) {
           const map = `${here.map.mapGroup}/${here.map.mapNum}`;

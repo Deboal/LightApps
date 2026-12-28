@@ -28,6 +28,7 @@ const SHELL = [
   // changed worker and one atomic swap.
   "./assets/world.json",
   "./assets/world.bin",
+  "./assets/atlas.json",
   "./assets/manifest.webmanifest",
   "./assets/icon-180.png",
   "./assets/icon-192.png",

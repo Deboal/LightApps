@@ -52,3 +52,10 @@ GBA_ROM=... GBA_SAV=... node apps/gba/checks/plan-live-checks.mjs \
 ```
 
 `plan-checks.mjs` covers the plan runner, catching and type matchups with no ROM.
+
+```sh
+# The Party and Map screens, including their "do it for me" buttons.
+GBA_ROM=... GBA_SAV=... node apps/gba/checks/screens-browser-checks.mjs [party|map]
+```
+
+`atlas-checks.mjs` covers the world database and the effort arithmetic with no ROM.
