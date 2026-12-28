@@ -1,0 +1,134 @@
+// The story, with no ROM: what has to come first, which doors that opens,
+// spinners, lifts, and things lying in the way. The routes are searched over
+// the real map data, so these fail if a door is modelled wrongly.
+//
+// Run: node apps/gba/checks/story-checks.mjs
+
+import { readFileSync } from "node:fs";
+import { atlas } from "../src/atlas.js";
+import { BTN } from "../src/buttons.js";
+import { drive } from "../src/drive.js";
+import { access, throughBattle, walkPath } from "../src/journey.js";
+import { prepare, problemsWith, stepText, planRunner } from "../src/plan.js";
+import { STORY, chainTo, goalOf, openings, supposing } from "../src/story.js";
+import { world } from "../src/world.js";
+
+let failures = 0;
+const check = (name, ok, detail) => { console.log(`${ok ? "pass" : "FAIL"}  ${name}${detail ? " — " + detail : ""}`); if (!ok) failures++; };
+const at = (f) => new URL(`../assets/${f}`, import.meta.url);
+const W = world(JSON.parse(readFileSync(at("world.json"))), new Uint8Array(readFileSync(at("world.bin"))));
+const A = atlas(JSON.parse(readFileSync(at("atlas.json"))));
+const map = (name) => { const m = W.meta.maps.find((o) => o.name === name); return { mapGroup: m.g, mapNum: m.n }; };
+const spot = (name, x, y) => ({ x, y, map: map(name) });
+const CUTTER = { name: "BEEDRILL", level: 19, hp: 5, maxHp: 5, record: { personality: 1, otId: 1, species: 15, heldItem: 0, moves: [{ id: 15, pp: 9 }], evs: {} } };
+/** A save standing somewhere, with some flags set and some things in the bag. */
+const save = (position, flags = [], things = []) => ({
+  position, badges: 0b1111, party: [CUTTER], sailed: true, tea: flags.includes(0x2a6), code: "BPRE",
+  flag: (f) => flags.includes(f), has: (i) => things.includes(i),
+});
+const [HID, LIFT, DOOR_A, DOOR_B] = [0x26d, 0x2a5, 0x66e, 0x66f];
+const go = (from, to, flags, things, extra = {}) => W.travel(from, to, { ...access(W, save(from, flags, things)), ...extra });
+const steps = (plan) => plan.steps.map((s) => s.goal || s.do);
+
+// -- what comes first
+const celadon = spot("CeladonCity", 11, 32);
+const fresh = save(celadon);
+check("the flute takes five things, in this order", chainTo(goalOf("poke flute"), fresh).map((g) => g.id).join() === "ROCKET HIDEOUT,LIFT KEY,SILPH SCOPE,MR. FUJI,POKé FLUTE");
+check("and fewer once some are done", chainTo(goalOf("POKé FLUTE"), save(celadon, [HID, LIFT], [359])).length === 2);
+check("and none when it is in the bag", chainTo(goalOf("POKé FLUTE"), save(celadon, [0x23d])).length === 0);
+check("every milestone can be named, and needs only ones that exist", STORY.every((g) => goalOf(g.id) === g && g.needs.every((n) => goalOf(n))));
+check("a goal nobody has written down is refused", goalOf("the Elite Four") === null && problemsWith({ steps: [{ do: "story", goal: "the Elite Four" }] }, { party: [CUTTER], world: W, atlas: A }).length === 1);
+check("Koga can be had after six of them", openings(W, fresh)(W.indexOf(...Object.values(map("FuchsiaCity_Gym"))))?.length === 6);
+
+const plan = (list, state = fresh) => prepare({ steps: list }, { state, world: W, atlas: A });
+check("'fight KOGA' puts the story in front of it", steps(plan([{ do: "fight", trainer: "KOGA" }])).join() === "ROCKET HIDEOUT,LIFT KEY,SILPH SCOPE,MR. FUJI,POKé FLUTE,SNORLAX,fight");
+check("twice over changes nothing", steps(plan(plan([{ do: "fight", trainer: "KOGA" }]).steps)).length === 7);
+check("somebody within reach needs none of it", steps(plan([{ do: "fight", trainer: "ERIKA" }])).join() === "fight");
+check("nor does somebody it cannot help with", steps(plan([{ do: "fight", trainer: "BLAINE" }])).join() === "fight");
+check("a trip into Saffron wants TEA", steps(plan([{ do: "go", place: "SaffronCity" }])).join() === "TEA,go");
+check("asking for what is done leaves the plan able to say so", steps(plan([{ do: "story", goal: "TEA" }], save(celadon, [0x2a6]))).join() === "story" || steps(plan([{ do: "story", goal: "TEA" }], save(celadon, [0x2a6]))).join() === "TEA");
+check("supposing something does not change the save", supposing(fresh, STORY).flag(HID) && !fresh.flag(HID));
+check("each has words for the list", stepText({ do: "story", goal: "LIFT KEY" }) === "Get the LIFT KEY");
+
+// -- doors
+const corner = spot("CeladonCity_GameCorner", 10, 5);
+const floor4 = map("RocketHideout_B4F");
+check("the hideout is shut until the poster has been pushed", !go(corner, map("RocketHideout_B1F"), []) && !!go(corner, map("RocketHideout_B1F"), [HID]));
+check("the LIFT KEY can be walked to without one", !!go(corner, { ...floor4, x: 4, y: 3 }, [HID]));
+check("Giovanni cannot", !go(corner, { ...floor4, x: 19, y: 5 }, [HID]));
+check("nor with the key, while his guards stand", !go(corner, { ...floor4, x: 19, y: 5 }, [HID, LIFT]));
+check("one guard is not both", !go(corner, { ...floor4, x: 19, y: 5 }, [HID, LIFT, DOOR_A]));
+check("with both down he can", !!go(corner, { ...floor4, x: 19, y: 5 }, [HID, LIFT, DOOR_A, DOOR_B]));
+const inLift = go(spot("RocketHideout_Elevator", 2, 5), { ...floor4, x: 19, y: 15 }, [HID, LIFT]);
+check("the lift is asked for the right floor", inLift && inLift.ride && inLift.ride.row === 2 && inLift.ride.x === 0 && inLift.ride.y === 2, JSON.stringify(inLift && inLift.ride));
+check("and is no use without its key", !go(spot("RocketHideout_Elevator", 2, 5), { ...floor4, x: 19, y: 15 }, [HID]));
+check("the ghosts keep the tower shut until the SILPH SCOPE", !go(spot("PokemonTower_1F", 11, 17), map("PokemonTower_7F"), []) && !!go(spot("PokemonTower_1F", 11, 17), map("PokemonTower_7F"), [], [359]));
+const lavender = spot("LavenderTown", 18, 10);
+check("a sleeping SNORLAX is a wall and a woken one is not", !go(lavender, map("FuchsiaCity"), []) && !!go(lavender, map("FuchsiaCity"), [0x54]));
+check("it is not sent down Cycling Road on foot", !W.reached(lavender, access(W, save(lavender, [0x54, 0x80]))).any(W.indexOf(...Object.values(map("Route17")))));
+
+// -- spinners. The tile a slide ends on is the game's own, off a real run.
+const b2 = (x, y) => spot("RocketHideout_B2F", x, y);
+const slide = go(b2(3, 9), { ...map("RocketHideout_B2F"), x: 8, y: 11 }, [HID]);
+check("a spinner lands where the game puts you, and says which way to step", slide && slide.tiles.length === 1 && slide.tiles[0].slide === 3, JSON.stringify(slide && slide.tiles));
+const walkSlide = (path) => {
+  let here = b2(3, 9);
+  const pressed = [];
+  const d = drive(() => walkPath([{ x: 8, y: 11, slide: 3 }]));
+  let out = null;
+  for (let f = 0; f < 400 && !out; f++) {
+    const o = d.step({ position: here, party: [CUTTER], inBattle: false, fieldLocked: false });
+    if (o.done) { out = o.result; break; }
+    if (o.keys) pressed.push([f, o.keys]);
+    if (pressed.length > 4 && f % 4 === 0 && path.length) here = b2(...path.shift());
+  }
+  return { out, pressed };
+};
+const good = walkSlide([[4, 9], [5, 9], [6, 9], [6, 10], [7, 11], [8, 11]]);
+check("nothing is pressed once it has you", good.out && good.out.ok && good.pressed.every(([, k]) => k === BTN.RIGHT) && good.pressed.length < 16, `${good.pressed.length} frames`);
+const wrong = walkSlide([[4, 9], [5, 9]]);
+check("ending up somewhere else is said, not walked on from", wrong.out && !wrong.out.ok && wrong.out.reason === "left the planned path");
+
+// -- things lying about are walls. One shut a run into a corner of B2F.
+const boxed = go(b2(2, 4), { ...floor4, x: 19, y: 15 }, [HID, LIFT]);
+check("a ball in the only way out is picked up", boxed && boxed.trees.some((t) => t.x === 2 && t.y === 5));
+check("and is ordinary floor once it has been", go(b2(2, 4), { ...floor4, x: 19, y: 15 }, [HID, LIFT, A.on(...Object.values(map("RocketHideout_B2F"))).find((t) => t.x === 2 && t.y === 5).hide], []).steps > 0);
+{
+  // Every ball in the game with floor on both sides: step past it, and see
+  // that it is only ever walked through as something to pick up.
+  let round = 0, through = 0, blind = 0;
+  for (const m of W.meta.maps) for (const [x, y, what] of m.o || []) {
+    const grid = what === "ball" && W.gridOf(m.g, m.n);
+    if (!grid || !grid.at(x - 1, y) || !grid.at(x + 1, y)) continue;
+    const from = spot(m.name, x - 1, y);
+    const p = go(from, { ...map(m.name), x: x + 1, y }, [HID, LIFT], [359]);
+    if (!p) continue;
+    const on = p.tiles.some((t) => t.x === x && t.y === y);
+    if (!on) round++; else if (p.trees.some((t) => t.x === x && t.y === y)) through++; else blind++;
+  }
+  check("one that can be walked round is, and none is walked through unawares", round > 20 && !blind, `${round} round, ${through} picked up, ${blind} unawares`);
+}
+
+// -- ghosts
+const fightAs = (battle) => {
+  const big = { ...CUTTER, level: 60, hp: 100, maxHp: 100 };
+  const d = drive(() => throughBattle());
+  const keys = new Set();
+  for (let i = 0; i < 80; i++) keys.add(d.step({ party: [big], inBattle: true, battle: { menu: "action", action: 0, cursor: 0, active: 0, ...battle }, fight: { foe: { level: 30, types: [4, 4], species: 105, hp: 50, maxHp: 50 } } }).keys);
+  return keys;
+};
+check("one far weaker is run from", fightAs({ ghost: null }).has(BTN.RIGHT) || fightAs({ ghost: null }).has(BTN.DOWN));
+check("but not the ghost on the stairs, which would only come back", [...fightAs({ ghost: "shown" })].every((k) => k === 0 || k === BTN.A));
+check("a ghost with no name is always run from", !fightAs({ ghost: "hidden" }).has(BTN.A));
+
+// -- a milestone is a step like any other
+{
+  const lead = { ...CUTTER, slot: 0 };
+  const run = planRunner({ steps: [{ do: "story", goal: "TEA" }] }, { world: W, atlas: A });
+  let out = null;
+  for (let i = 0; i < 400 && !out; i++) { const o = run.step({ ...save(celadon, [0x2a6]), party: [lead], inBattle: false, fieldLocked: false, screen: "overworld", objects: [], frame: i }); if (o.done) out = o; }
+  check("one already done is over at once, and well", out && out.ok && /already done/.test(out.reason), out && out.reason);
+}
+
+console.log(failures ? `\n${failures} FAILED` : "\nall good");
+process.exit(failures ? 1 : 0);

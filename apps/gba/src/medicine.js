@@ -1,0 +1,119 @@
+// medicine.js — a potion or a cure in the middle of a battle that matters.
+//
+// Koga was lost with his last Pokémon on 18 HP and a HYPER POTION in the bag.
+// Only for somebody it set out to beat: a trainer met on the road is not worth
+// the potion, since there is a nurse at the end of the road.
+
+import { BTN, cursorStep } from "./buttons.js";
+import { beat } from "./drive.js";
+
+/** What each gives back, by item id. */
+const GIVES = new Map([[13, 20], [22, 50], [26, 50], [27, 60], [28, 80], [29, 100], [21, 200], [20, 999], [19, 999]]);
+const BAG = 1;
+
+/** What cures what, by the game's status bits. FULL HEAL does for any. */
+const FULL_HEAL = 23;
+const CURES = [
+  { bits: 0x80, item: 14, bad: true }, // TOXIC: worse every turn
+  { bits: 0x07, item: 17, bad: true }, // asleep
+  { bits: 0x20, item: 16, bad: true }, // frozen
+  { bits: 0x08, item: 14 },
+  { bits: 0x40, item: 18 },
+  { bits: 0x10, item: 15 },
+];
+
+/**
+ * Which potion to give, or 0.
+ *
+ * `hit` is the most this foe has done in a turn. One that gives back less than
+ * that only makes the battle longer, and one for somebody who would lose
+ * anyway is thrown away. The least that brings them most of the way back.
+ */
+export function potionFor(bag, mon, hit) {
+  if (!bag || !mon || mon.fainted) return 0;
+  const have = bag.items.filter((i) => i.count > 0 && GIVES.has(i.id)).sort((a, b) => GIVES.get(a.id) - GIVES.get(b.id));
+  const after = (i) => Math.min(mon.maxHp, mon.hp + GIVES.get(i.id));
+  const enough = have.filter((i) => after(i) - mon.hp > hit * 1.2 && after(i) > hit * 1.5);
+  if (!enough.length) return 0;
+  return (enough.find((i) => after(i) >= mon.maxHp * 0.7) || enough[enough.length - 1]).id;
+}
+
+/**
+ * What to give for a status, or 0.
+ *
+ * Koga again: two ANTIDOTES in the bag and a CHARIZARD losing 9, then 18, then
+ * 27 a turn. What gets worse, or stops a turn being taken at all, is always
+ * worth one. The rest are only while there is plenty of fight left in them.
+ */
+export function cureFor(bag, mon, status) {
+  if (!bag || !mon || mon.fainted) return 0;
+  const has = (id) => bag.items.some((i) => i.id === id && i.count > 0);
+  const what = CURES.find((c) => status & c.bits);
+  if (!what || (!what.bad && mon.hp < mon.maxHp * 0.5)) return 0;
+  return has(what.item) ? what.item : has(FULL_HEAL) ? FULL_HEAL : 0;
+}
+
+const countIn = (bag, id) => { const i = bag && bag.items.find((t) => t.id === id); return i ? i.count : 0; };
+
+/**
+ * Keeps an eye on who is out, and gives them something when they need it.
+ *
+ * `keys(state, frame)` is the buttons for this frame while it is busy, and
+ * null whenever the battle is somebody else's to play.
+ */
+export function medic({ most = 8 } = {}) {
+  let giving = null;
+  let used = 0;
+  let hit = 0;
+  let last = null;
+  let spoilt = false;
+
+  return {
+    get used() { return used; },
+    keys(state, frame) {
+      const { battle, bag, fight, screen, waiting } = state;
+      const on = beat(frame);
+      if (giving) {
+        const done = countIn(bag, giving.id) < giving.had;
+        if (done && battle && battle.menu) { giving = null; used += 1; last = null; return null; }
+        // Something is not as it should be. Back out, and fight instead.
+        if (frame - giving.since > 60 * 40) {
+          if (battle && battle.menu) { giving = null; spoilt = true; return null; }
+          return on ? BTN.B : 0;
+        }
+        if (done) return on ? BTN.B : 0;
+        if (waiting && waiting.for === "chooseMon") {
+          // In a battle the game lists whoever is out first.
+          return on ? (state.menu && state.menu.slot !== 0 ? BTN.UP : BTN.A) : 0;
+        }
+        if (screen === "bag") {
+          const row = bag ? bag.items.findIndex((i) => i.id === giving.id) : -1;
+          if (!on || row < 0) return 0;
+          if (bag.pocket !== 0) return BTN.LEFT;
+          return bag.row < row ? BTN.DOWN : bag.row > row ? BTN.UP : BTN.A;
+        }
+        if (battle && battle.menu === "action") return on ? cursorStep(battle.action, BAG) || BTN.A : 0;
+        if (battle && battle.menu === "move") return on ? BTN.B : 0;
+        return 0;
+      }
+      if (!battle || battle.menu !== "action" || screen !== "battle") return null;
+      const party = state.party || [];
+      const mon = party[battle.active];
+      const foe = fight && fight.foe;
+      if (!mon || !foe) return null;
+      const now = { slot: battle.active, species: foe.species, hp: mon.hp };
+      if (last && last.slot === now.slot && last.species === now.species) hit = Math.max(hit, last.hp - now.hp);
+      else if (!last || last.species !== now.species) hit = Math.max(1, Math.round(mon.maxHp * 0.2));
+      last = now;
+      if (spoilt || used >= most || !battle.trainer) return null;
+      // Not for one that was only sent in because nobody else could stand.
+      if (mon.level < Math.max(...party.map((m) => m.level)) - 10) return null;
+      const low = mon.hp <= Math.max(hit * 1.15, mon.maxHp * 0.3);
+      const status = (fight.me && fight.me.status) || 0;
+      const id = (low && potionFor(bag, mon, hit)) || cureFor(bag, mon, status);
+      if (!id) return null;
+      giving = { id, had: countIn(bag, id), since: frame };
+      return 0;
+    },
+  };
+}

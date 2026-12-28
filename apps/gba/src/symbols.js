@@ -88,6 +88,10 @@ export const SYMBOLS = {
   Task_BuyMenu: [0x0809bbc1, 0x0809bbd5],
   /** how many? */
   Task_BuyHowManyDialogueHandleInput: [0x0809bd8d, 0x0809bda1],
+  /** somebody in the field offered a list, such as an elevator's floors */
+  Task_MultichoiceMenu_HandleInput: [0x0809cc99, 0x0809ccad],
+  /** somebody in the field asked yes or no */
+  Task_YesNoMenu_HandleInput: [0x0809ce55, 0x0809ce69],
   /** evolving */
   CB2_EvolutionSceneUpdate: [0x080ce711, 0x080ce725],
   /** the evolution scene's task */

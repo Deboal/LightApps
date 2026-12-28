@@ -9,12 +9,11 @@
 import { BTN } from "./buttons.js";
 import { tap, settle, beat } from "./drive.js";
 import { START } from "./game.js";
-import { backToOverworld, cursorTo, goSafely, healInside, centresOf, hearOut, leadWith, throughBattle } from "./journey.js";
+import { backToOverworld, cursorTo, face, goSafely, healInside, centresOf, hearOut, leadWith, throughBattle } from "./journey.js";
 import { learnKeys } from "./prompts.js";
-import { champion } from "./matchup.js";
+import { champion, strongest } from "./matchup.js";
 import { spent } from "./policy.js";
 
-const WAY = [BTN.DOWN, BTN.UP, BTN.LEFT, BTN.RIGHT];
 const STEP = [[0, 1], [0, -1], [-1, 0], [1, 0]];
 
 const plain = (s) => String(s || "").toUpperCase().replace(/É/g, "E").replace(/[^A-Z0-9]/g, "");
@@ -38,7 +37,7 @@ export function itemOf(atlas, name) {
 /** How many of an item are in the bag, in the pockets that can be read. */
 export function countOf(state, id) {
   if (!state || !state.bag) return null;
-  const held = [...state.bag.items, ...state.bag.balls].find((i) => i.id === id);
+  const held = [...state.bag.items, ...state.bag.balls, ...(state.bag.keys || [])].find((i) => i.id === id);
   return held ? held.count : 0;
 }
 
@@ -53,14 +52,21 @@ function* steadyCount(id) {
   return last;
 }
 
-/** Turn to face a direction. A press shorter than a step turns on the spot. */
-function* face(dir) {
-  for (let i = 0; i < 4; i++) {
-    const state = yield* settle(6);
-    const me = (state.objects || []).find((o) => o.player);
-    if (!me || me.facing === dir) return;
-    yield* tap(WAY[dir], { press: 2, then: 14 });
-  }
+/** Where somebody or something can be spoken to from, and which way to look.
+ *  People are looked for where they are now. */
+function standsOf(world, state, thing) {
+  const live = (state.objects || []).find((o) => !o.player && o.homeX === thing.x && o.homeY === thing.y &&
+    o.mapGroup === thing.mapGroup && o.mapNum === thing.mapNum);
+  const at = live || thing;
+  const grid = world.gridOf(thing.mapGroup, thing.mapNum);
+  const stands = [];
+  STEP.forEach(([dx, dy], d) => {
+    const back = d ^ 1; // standing on that side means facing the other way
+    const near = { mapGroup: thing.mapGroup, mapNum: thing.mapNum, x: at.x + dx, y: at.y + dy, look: back };
+    if (grid.at(near.x, near.y)) stands.push(near);
+    else if (thing.kind === "shop" && grid.at(at.x + dx * 2, at.y + dy * 2)) stands.push({ ...near, x: at.x + dx * 2, y: at.y + dy * 2 });
+  });
+  return stands;
 }
 
 /**
@@ -79,17 +85,7 @@ export function* approach(world, thing) {
   for (let attempt = 0; attempt < 8; attempt++) {
     let state = yield* settle(4);
     if (state.inBattle) return { ok: true, battle: true };
-    const live = (state.objects || []).find((o) => !o.player && o.homeX === thing.x && o.homeY === thing.y &&
-      o.mapGroup === thing.mapGroup && o.mapNum === thing.mapNum);
-    const at = live || thing;
-    const grid = world.gridOf(thing.mapGroup, thing.mapNum);
-    const stands = [];
-    STEP.forEach(([dx, dy], d) => {
-      const back = d ^ 1; // standing on that side means facing the other way
-      const near = { mapGroup: thing.mapGroup, mapNum: thing.mapNum, x: at.x + dx, y: at.y + dy, look: back };
-      if (grid.at(near.x, near.y)) stands.push(near);
-      else if (thing.kind === "shop" && grid.at(at.x + dx * 2, at.y + dy * 2)) stands.push({ ...near, x: at.x + dx * 2, y: at.y + dy * 2 });
-    });
+    const stands = standsOf(world, state, thing);
     const open = stands.filter((s) => (spurned.get(`${s.x},${s.y}`) || 0) < 2);
     if (!open.length) return { ok: false, reason: stands.length ? "nothing happened when it was spoken to" : "there is nowhere to stand to reach it" };
     const walked = yield* goSafely(world, open, { until: thing.done });
@@ -112,16 +108,53 @@ export function* approach(world, thing) {
   return { ok: false, reason: "nothing happened when it was spoken to" };
 }
 
+/**
+ * Whatever has been started, to the end of it: talk, a battle, more talk.
+ *
+ * Quiet for half a second is the end, not the first frame with the controls
+ * back. A scripted battle has a gap before it, and the flag that says a
+ * SNORLAX has gone is set before anybody has thrown a punch.
+ */
+export function* seeThrough() {
+  for (let i = 0; i < 8; i++) {
+    let state = yield* settle(4);
+    if (state.inBattle) {
+      const out = yield* throughBattle({ potions: true });
+      if (!out.ok) return out;
+    }
+    const said = yield* hearOut();
+    if (!said.ok) return said;
+    let quiet = 0;
+    for (; quiet < 30; quiet++) { state = yield 0; if (state.inBattle || state.fieldLocked === true) break; }
+    if (quiet === 30) return { ok: true };
+  }
+  return { ok: false, reason: "it would not come to an end" };
+}
+
+/**
+ * Go up to something, hear it out, and be sure it changed the save.
+ *
+ * Somebody else may speak first: a ROCKET who sees the player reach Mr. Fuji
+ * locks the controls exactly as Mr. Fuji would. So a battle in the middle is
+ * fought, and if the save has not changed the first press was not heard.
+ */
+export function* speak(world, thing, done) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const met = yield* approach(world, { ...thing, done });
+    if (!met.ok) return met;
+    const out = yield* seeThrough();
+    if (!out.ok) return out;
+    let sure = 0;
+    for (let i = 0; i < 40 && sure < 3; i++) sure = done(yield* settle(3)) ? sure + 1 : 0;
+    if (sure >= 3) return { ok: true };
+  }
+  return { ok: false, reason: "nothing came of it" };
+}
+
 /** Pick up one thing, off the ground or out from under it. */
 export function* pickUp(world, thing) {
-  const done = (state) => !!state.flag && state.flag(thing.hide);
-  const met = yield* approach(world, { ...thing, done });
-  if (!met.ok) return met;
-  const said = yield* hearOut();
-  if (!said.ok) return said;
-  let sure = 0;
-  for (let i = 0; i < 40 && sure < 3; i++) sure = done(yield* settle(3)) ? sure + 1 : 0;
-  return sure >= 3 ? { ok: true } : { ok: false, reason: "it is still there. The bag may be full" };
+  const out = yield* speak(world, thing, (state) => !!state.flag && state.flag(thing.hide));
+  return out.reason === "nothing came of it" ? { ok: false, reason: "it is still there. The bag may be full" } : out;
 }
 
 /**
@@ -315,42 +348,64 @@ export function* useItem(atlas, id, slot) {
 /** Whether the party ought to see a nurse before picking a fight. */
 const unready = (party) => (party || []).some((m) => m.fainted || m.hp < m.maxHp * 0.7 || spent(m));
 
+/** See a nurse, if anybody needs one. */
+export function* ready(world) {
+  if (!unready((yield* settle(6)).party)) return { ok: true };
+  const there = yield* goSafely(world, centresOf(world));
+  if (!there.ok) return { ...there, reason: `could not get to a Pokémon Center first: ${there.reason}` };
+  yield* settle(60);
+  return yield* healInside(world);
+}
+
 /**
  * Find a trainer, be ready for them, and win.
  *
  * Ready means healed, and led by whoever does best against the team they are
  * known to have, unless `lead` says otherwise. Losing is reported as losing,
  * which is for whoever is running this to undo.
+ *
+ * `checkpoint` is called once everything is ready and nobody has been spoken
+ * to. Losing to Koga used to cost the walk to Fuchsia as well as the battle.
  */
-export function* fight(world, thing, { lead = null } = {}) {
+export function* fight(world, thing, { lead = null, checkpoint = null } = {}) {
   const done = (state) => !!state.flag && thing.flags.some((f) => state.flag(f));
+  const well = yield* ready(world);
+  if (!well.ok) return well;
   let state = yield* settle(6);
-  if (unready(state.party)) {
-    const there = yield* goSafely(world, centresOf(world));
-    if (!there.ok) return { ...there, reason: `could not get to a Pokémon Center first: ${there.reason}` };
-    yield* settle(60);
-    const healed = yield* healInside(world);
-    if (!healed.ok) return healed;
-    state = yield* settle(6);
+  // Whoever suits them may not be who should walk past a dozen others to get
+  // there, so the strongest does the walking and they change over on arrival.
+  const away = () => !(state.position && state.position.map.mapGroup === thing.mapGroup && state.position.map.mapNum === thing.mapNum);
+  if (away()) {
+    const walker = yield* leadWith(state.party[strongest(state.party)]);
+    if (!walker.ok) return walker;
+    const came = yield* goSafely(world, { mapGroup: thing.mapGroup, mapNum: thing.mapNum }, { until: done });
+    if (!came.ok) return came;
+    if (checkpoint) checkpoint(yield* settle(30));
   }
+  // Right up to them, past whoever is in between, and not a word yet. If that
+  // took it out of anybody there is a nurse, and the way back is clear now.
+  for (let lap = 0; lap < 4; lap++) {
+    state = yield* settle(6);
+    const beside = yield* goSafely(world, standsOf(world, state, thing), { until: done });
+    if (beside.lost) return { ...beside, reason: `it lost on the way to ${thing.name || "them"}` };
+    if (!beside.ok || beside.stopped) break;
+    state = yield* settle(6);
+    if (!unready(state.party)) break;
+    const still = yield* ready(world);
+    if (!still.ok) return still;
+  }
+  state = yield* settle(6);
   const who = lead || state.party[champion(state.party, thing.party)];
   const led = yield* leadWith(who);
   if (!led.ok) return led;
+  if (checkpoint) checkpoint(yield* settle(30));
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const met = yield* approach(world, { ...thing, done });
     if (!met.ok) return met;
     // The words before it, the battle, and the words after.
-    for (let i = 0; i < 6; i++) {
-      state = yield* settle(4);
-      if (state.inBattle) {
-        const out = yield* throughBattle();
-        if (!out.ok) return { ...out, reason: out.lost ? `${thing.name || "they"} won` : out.reason };
-      }
-      const said = yield* hearOut();
-      if (!said.ok) return said;
-      if (!(yield* settle(10)).inBattle) break;
-    }
+    const out = yield* seeThrough();
+    if (!out.ok) return { ...out, reason: out.lost ? `${thing.name || "they"} won` : out.reason };
     let sure = 0;
     for (let i = 0; i < 40 && sure < 3; i++) sure = done(yield* settle(3)) ? sure + 1 : 0;
     if (sure >= 3) return { ok: true, reason: `Beat ${[thing.kindName, thing.name].filter(Boolean).join(" ")}.` };

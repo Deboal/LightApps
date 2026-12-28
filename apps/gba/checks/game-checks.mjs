@@ -13,7 +13,7 @@
 //
 // Run: node apps/gba/checks/game-checks.mjs
 
-import { partyOf, supports, gameName, inBattleOf, positionOf, sameTile, battleMenuOf, fieldLockedOf } from "../src/game.js";
+import { partyOf, supports, gameName, inBattleOf, positionOf, sameTile, battleMenuOf, fieldLockedOf, readState } from "../src/game.js";
 import { SYMBOLS, PARTY_MENU_SLOT, FOR } from "../src/symbols.js";
 
 let failures = 0;
@@ -337,6 +337,20 @@ const REAL = [
   );
   check("the party cursor is nine bytes into the party menu", PARTY_MENU_SLOT === SYMBOLS.gPartyMenu + 9);
   check("both published builds are claimed", FOR.join() === "BPRE,BPRG");
+}
+
+{
+  // Taking a save state can make the machine's memory grow, and every view of
+  // it from before then reads as nothing. "Is the SNORLAX gone?" became "no".
+  const memory = new WebAssembly.Memory({ initial: 8 });
+  const core = { memory, gba_ewram: () => 65536, gba_ewram_len: () => 0x40000, gba_iwram: () => 65536 * 5, gba_iwram_len: () => 0x8000 };
+  const iw = new DataView(memory.buffer, 65536 * 5);
+  iw.setUint32(SYMBOLS.gSaveBlock1Ptr - 0x03000000, 0x02020000, true);
+  new Uint8Array(memory.buffer, 65536 + 0x20000 + 0xee0)[0x54 >> 3] |= 1 << (0x54 & 7);
+  const state = readState(core, "BPRE");
+  const first = state.flag(0x54);
+  memory.grow(1);
+  check("a story flag outlives the memory it was read from", first && state.flag(0x54) && !state.flag(0x55));
 }
 
 console.log(failures ? `\n${failures} failed` : "\nall good");

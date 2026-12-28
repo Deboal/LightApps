@@ -8,6 +8,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Sheet, Tabs, panel } from "./ui.jsx";
 import { placeName } from "./plan.js";
+import { goalOf } from "./story.js";
 import { SPECIES } from "./wild.js";
 
 const dim = { color: "var(--dim)" };
@@ -186,7 +187,7 @@ function List({ title, rows, atlas, empty, showMap, onPick }) {
 }
 
 /** What is stopping the player going further, said once per kind and place. */
-function Blocks({ blocks }) {
+function Blocks({ blocks, busy, onAct }) {
   const said = new Map();
   for (const b of blocks) {
     const key = `${b.what}|${b.needs.join()}`;
@@ -200,6 +201,12 @@ function Blocks({ blocks }) {
       {[...said.values()].map((b, i) => (
         <div key={i} style={{ padding: "5px 0" }}>
           {b.what[0].toUpperCase() + b.what.slice(1)} at {[...b.maps].join(", ")}. <span style={dim}>Needs {b.needs.join(" and ")}.</span>
+          {b.story && (
+            <Button disabled={busy} onClick={() => onAct({ do: "story", goal: b.story }, "Does whatever has to come first, one step at a time, and goes back to before any battle it loses.")}
+              style={{ width: "100%", marginTop: 6, padding: "9px 14px", fontSize: 13 }}>
+              {busy ? "Already playing" : goalOf(b.story).text}
+            </Button>
+          )}
         </div>
       ))}
     </div>
@@ -285,7 +292,7 @@ export function MapPanel({ world, atlas, observe, busy, onGo, onAct, onClose }) 
       </div>
       <List key={index} title="Still to do here" rows={on} atlas={atlas} empty="Nothing left here." onPick={setPicked} />
       {tab === "here" && <List title="Nearest things to pick up" rows={loot} atlas={atlas} showMap empty="Nothing left in reach." onPick={setPicked} />}
-      <Blocks blocks={survey.blocks} />
+      <Blocks blocks={survey.blocks} busy={busy} onAct={onAct} />
       <p style={{ ...small, ...dim, margin: "14px 0 0" }}>
         {done} trainers beaten so far. {survey.pass.cut ? "Somebody in your party can cut trees, so trees count as passable." : ""}
       </p>

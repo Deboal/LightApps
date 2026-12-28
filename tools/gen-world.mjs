@@ -36,8 +36,11 @@ const PRIMARY_COUNT = 640;
 const WATER = new Set([0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x22]);
 /** Tall grass, where the wild Pokémon are. */
 const GRASS = new Set([0x02, 0x03]);
-/** Tiles that throw you across a room. Solving those is a puzzle, not a walk. */
-const SPINNER = new Set([0x54, 0x55, 0x56, 0x57]);
+/** Tiles that throw you across a room, by the way they throw, and the ones
+ *  that catch you. Not open ground, but not walls either: where each one ends
+ *  up is worked out by the search. */
+const SPINNER = { 0x54: 3, 0x55: 2, 0x56: 1, 0x57: 0 };
+const CATCHER = 0x58;
 
 /** One-way ledges, by the direction you must be going. The tile itself is
  *  solid; pressing into it from the right side carries you over it. */
@@ -61,10 +64,24 @@ const WARP = {
 const OBSTACLE = {
   OBJ_EVENT_GFX_CUT_TREE: "tree", OBJ_EVENT_GFX_ROCK_SMASH_ROCK: "rock",
   OBJ_EVENT_GFX_PUSHABLE_BOULDER: "boulder", OBJ_EVENT_GFX_SNORLAX: "snorlax",
+  // As solid as a wall until it is picked up, and there is one in the Rocket
+  // Hideout that a spinner shuts you in with.
+  OBJ_EVENT_GFX_ITEM_BALL: "ball",
 };
 
 const read = (p) => readFileSync(`${PRET}/${p}`);
 const readJson = (p) => JSON.parse(read(p).toString("utf8"));
+
+/** A story flag's number, from the header that defines it. */
+const flagOf = (() => {
+  const text = read("include/constants/flags.h").toString("utf8");
+  return (name) => {
+    if (!name || name === "0") return 0;
+    const found = text.match(new RegExp(`#define ${name}\\s+(0x[0-9A-Fa-f]+)`));
+    if (!found) throw new Error(`no number for ${name}`);
+    return Number(found[1]);
+  };
+})();
 
 /**
  * A tileset's behaviours, by the path the decompilation itself compiles in.
@@ -133,19 +150,23 @@ for (const layout of layoutsJson) {
   const height4 = Buffer.alloc(Math.ceil(count / 2));
   const seen = new Uint8Array(count);
   const ledges = [];
+  const spins = [];
+  const catches = [];
   for (let i = 0; i < count; i++) {
     const cell = blocks.readUInt16LE(i * 2);
     const behaviour = behaviourOf(cell & METATILE);
     seen[i] = behaviour;
     height4[i >> 1] |= (cell >> 12) << ((i & 1) * 4);
     if (behaviour in LEDGE) ledges.push([i, LEDGE[behaviour]]);
-    const open = (cell & COLLISION) === 0 && !WATER.has(behaviour) && !SPINNER.has(behaviour) && !(behaviour in LEDGE);
+    if (behaviour in SPINNER) spins.push([i, SPINNER[behaviour]]);
+    if (behaviour === CATCHER) catches.push(i);
+    const open = (cell & COLLISION) === 0 && !WATER.has(behaviour) && !(behaviour in SPINNER) && !(behaviour in LEDGE);
     const grass = GRASS.has(behaviour);
     packed[i >> 2] |= ((open ? 1 : 0) | (grass ? 2 : 0)) << ((i & 3) * 2);
   }
 
   layoutIndex.set(layout.id, layouts.length);
-  layouts.push({ id: layout.id, w: width, h: height, at: offset, j: ledges });
+  layouts.push({ id: layout.id, w: width, h: height, at: offset, j: ledges, s: spins, p: catches });
   heights.push(height4);
   behaviours.push(seen);
   blobs.push(packed);
@@ -187,6 +208,28 @@ for (const [group, name] of groups.group_order.entries()) {
 
 const DIRS = { down: 0, up: 1, left: 2, right: 3 };
 
+/**
+ * The floors an elevator offers, in the order its menu lists them.
+ *
+ * Its doors lead to MAP_DYNAMIC: wherever the script last said. So the script
+ * is where the floors are, one `setdynamicwarp` each, and the panel is the
+ * sign that runs it. Only the plain menus; Silph Co.'s is a scrolling list.
+ */
+const elevatorOf = (m) => {
+  if (!/_Elevator$/.test(m.name)) return null;
+  const script = read(`data/maps/${m.name}/scripts.inc`).toString("utf8");
+  if (!script.includes("multichoicedefault")) return null;
+  const floors = [];
+  for (const [, row, label] of script.matchAll(/case (\d+), (\w+_To\w+)\n/g)) {
+    const body = script.slice(script.indexOf(`${label}::`));
+    const warp = body.match(/setdynamicwarp (\w+), 255, (\d+), (\d+)/);
+    if (!warp || !mapIndex.has(warp[1])) throw new Error(`${m.name}: no floor for ${label}`);
+    floors[Number(row)] = [mapIndex.get(warp[1]), Number(warp[2]), Number(warp[3])];
+  }
+  const panel = (m.json.bg_events || []).find((b) => /FloorSelect$/.test(b.script || ""));
+  return floors.length && panel ? { p: [panel.x, panel.y], f: floors } : null;
+};
+
 const out = {
   version: 2,
   // Which cartridges these maps describe. FireRed and LeafGreen share them;
@@ -194,7 +237,7 @@ const out = {
   // would be confidently, invisibly wrong.
   games: ["BPRE", "BPRG"],
   bin: { tiles: bin.length },
-  layouts: layouts.map((l) => ({ id: l.id, w: l.w, h: l.h, at: l.at, e: l.e, ...(l.j.length ? { j: l.j } : {}) })),
+  layouts: layouts.map((l) => ({ id: l.id, w: l.w, h: l.h, at: l.at, e: l.e, ...(l.j.length ? { j: l.j } : {}), ...(l.s.length ? { s: l.s, p: l.p } : {}) })),
   maps: maps.map((m) => ({
     g: m.g,
     n: m.n,
@@ -209,9 +252,10 @@ const out = {
       Number(w.dest_warp_id) || 0,
       warpKind(m, w),
     ]),
+    ...((r) => (r ? { r } : {}))(elevatorOf(m)),
     ...((o) => (o.length ? { o } : {}))((m.json.object_events || [])
       .filter((e) => OBSTACLE[e.graphics_id])
-      .map((e) => [e.x, e.y, OBSTACLE[e.graphics_id]])),
+      .map((e) => (OBSTACLE[e.graphics_id] === "ball" ? [e.x, e.y, "ball", flagOf(e.flag)] : [e.x, e.y, OBSTACLE[e.graphics_id]]))),
     c: (m.json.connections || [])
       .filter((c) => DIRS[c.direction] !== undefined && mapIndex.has(c.map))
       .map((c) => [DIRS[c.direction], c.offset, mapIndex.get(c.map)]),

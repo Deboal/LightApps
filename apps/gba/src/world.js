@@ -7,8 +7,8 @@
 // data into two files small enough to ship (about 28 KB over the wire, against
 // a bundle already four hundred), and this reads them.
 //
-// Walkability, elevation, tall grass, one-way ledges, trees and boulders, and
-// how maps join are modelled. People are not, because they move. So every
+// Walkability, elevation, tall grass, one-way ledges, spinners, trees and
+// boulders, lifts, and how maps join are modelled. People are not, because they move. So every
 // plan out of here is a proposal, and the thing walking it checks each step
 // against the player's actual tile. That split is the whole design; it is why
 // a wrong plan shows up as a step that did not happen rather than as a player
@@ -121,10 +121,11 @@ export function world(meta, tiles) {
     if (!l) { cells.set(index, null); return null; }
     const ledge = new Map(l.j || []);
     const warps = new Map();
-    m.w.forEach((w) => { if (w[2] >= 0 && w[4] !== 9) warps.set(w[1] * l.w + w[0], w); });
+    // A lift's door leads nowhere on paper: its floors are in `r`.
+    m.w.forEach((w) => { if ((w[2] >= 0 || m.r) && w[4] !== 9) warps.set(w[1] * l.w + w[0], w); });
     const things = new Map((m.o || []).map(([x, y, what]) => [y * l.w + x, what]));
     const made = {
-      m, w: l.w, h: l.h, ledge, warps, things,
+      m, w: l.w, h: l.h, ledge, warps, things, spin: new Map(l.s || []), stop: new Set(l.p || []),
       open: (i) => ((tiles[l.at + (i >> 2)] >> ((i & 3) * 2)) & OPEN) !== 0,
       height: (i) => (l.e === undefined ? 0 : (tiles[l.e + (i >> 1)] >> ((i & 1) * 4)) & 15),
     };
@@ -144,10 +145,13 @@ export function world(meta, tiles) {
    * Search outwards from a tile, across every map that can be walked to.
    *
    * `done(index, x, y)` ends it. `blocked` is tiles a walk has been refused
-   * ("group/num:x,y"), `avoid` is whole maps not to enter. Returns the search
-   * itself, for `travel` to read a path out of or `reach` to read distances.
+   * ("group/num:x,y"), `avoid` is whole maps not to enter. `walls` is tiles
+   * behind a door that has not opened, `moved` is things in the way that have
+   * gone, and `rides` is the lifts that will run, by map index. `cut` goes
+   * through trees and `take` through items on the ground, which are as solid as
+   * walls until somebody picks them up. Returns the search itself, for `travel` to read a path out of or `reach` distances.
    */
-  const search = (here, { blocked = null, avoid = null, done = null, cut = false } = {}) => {
+  const search = (here, { blocked = null, avoid = null, done = null, cut = false, walls = null, moved = null, rides = null, take = false } = {}) => {
     const start = indexOf(here.map.mapGroup, here.map.mapNum);
     const first = start < 0 ? null : cellsOf(start);
     if (!first) return null;
@@ -160,6 +164,31 @@ export function world(meta, tiles) {
     height[from] = first.height(here.y * first.w + here.x);
     const queue = [from];
     let hit = -1;
+    const barred = (t, j, tx, ty) => {
+      const key = `${t.m.g}/${t.m.n}:${tx},${ty}`;
+      if (walls && walls.has(key)) return true;
+      const what = t.things.get(j);
+      return !!what && !(cut && what === "tree") && !(take && what === "ball") && !(moved && moved.has(key));
+    };
+    /**
+     * Where a spinner leaves you. It throws you its way until something
+     * catches you, another one turns you, or there is a wall.
+     */
+    const thrown = (c, x, y) => {
+      let way = c.spin.get(y * c.w + x);
+      for (let n = 0; n < 200; n++) {
+        const i = y * c.w + x;
+        if (c.stop.has(i)) return [x, y];
+        if (c.spin.has(i)) way = c.spin.get(i);
+        const nx = x + STEP[way][0];
+        const ny = y + STEP[way][1];
+        const j = ny * c.w + nx;
+        if (nx < 0 || ny < 0 || nx >= c.w || ny >= c.h || barred(c, j, nx, ny) || !(c.open(j) || c.spin.has(j))) return [x, y];
+        x = nx;
+        y = ny;
+      }
+      return null; // round and round
+    };
 
     for (let head = 0; head < queue.length; head++) {
       const node = queue[head];
@@ -178,7 +207,7 @@ export function world(meta, tiles) {
         if (came[next] !== -1) return false;
         if (toIndex !== index && avoid && avoid.has(toIndex)) return false;
         if (!forced && !t.open(j)) return false;
-        if (t.things.has(j) && !(cut && t.things.get(j) === "tree")) return false;
+        if (barred(t, j, tx, ty)) return false;
         if (blocked && blocked.has(`${t.m.g}/${t.m.n}:${tx},${ty}`)) return false;
         // The game's rule: 0 joins anything, 15 is a bridge that keeps
         // whatever height you came at, and otherwise heights must agree.
@@ -194,6 +223,15 @@ export function world(meta, tiles) {
 
       const warp = c.warps.get(i);
       const through = (w) => {
+        if (w[2] < 0) {
+          if (!rides || !rides.has(index)) return;
+          for (const [to, fx, fy] of c.m.r.f) {
+            const t = cellsOf(to);
+            const door = t && t.warps.get(fy * t.w + fx);
+            visit(to, fx, fy + (door && door[4] === 5 ? 1 : 0), 8 + w[4], true);
+          }
+          return;
+        }
         const t = cellsOf(w[2]);
         const out = t && t.m.w[w[3]];
         if (!out) return;
@@ -228,6 +266,12 @@ export function world(meta, tiles) {
           if (d === DIR.UP && !(blocked && blocked.has(`${c.m.g}/${c.m.n}:${nx},${ny}`))) through(door);
           continue;
         }
+        if (c.spin.has(j)) {
+          if (barred(c, j, nx, ny)) continue;
+          const end = thrown(c, nx, ny);
+          if (end) visit(index, end[0], end[1], 1 + d, true);
+          continue;
+        }
         if (c.ledge.get(j) === d) { visit(index, nx + STEP[d][0], ny + STEP[d][1], 1 + d, false); continue; }
         visit(index, nx, ny, 1 + d, false);
       }
@@ -249,13 +293,14 @@ export function world(meta, tiles) {
       const index = indexOf(t.mapGroup, t.mapNum);
       if (index >= 0) wanted.set(t.x === undefined ? `${index}` : `${index}:${t.x},${t.y}`, t);
     }
-    const look = (cut) => search(here, {
-      ...options, cut,
+    const look = (extra) => search(here, {
+      ...options, cut: false, take: false, ...extra,
       done: (index, x, y) => wanted.has(`${index}:${x},${y}`) || wanted.has(`${index}`),
     });
     // Round a tree rather than through it wherever there is a way round.
-    let found = look(false);
-    if (options.cut && (!found || found.hit < 0)) found = look(true);
+    let found = look({});
+    if (options.take && (!found || found.hit < 0)) found = look({ take: true });
+    if (options.cut && (!found || found.hit < 0)) found = look({ take: options.take, cut: true });
     if (!found || found.hit < 0) return null;
     const start = indexOf(here.map.mapGroup, here.map.mapNum);
     const end = mapOfNode(found.hit);
@@ -268,14 +313,28 @@ export function world(meta, tiles) {
     const legs = [];
     let press = null;
     let to = null;
-    for (const n of nodes) {
-      if (found.how[n] >= 8) { press = found.how[n] - 8; to = place(mapOfNode(n)); break; }
-      const i = n - bases[start];
-      legs.push({ x: i % cellsOf(start).w, y: (i / cellsOf(start).w) | 0 });
-    }
+    let ride = null;
     const mine = cellsOf(start);
-    const trees = legs.filter((t) => mine.things.get(t.y * mine.w + t.x) === "tree");
-    return { tiles: legs, press, to, steps: nodes.length, target, trees };
+    let was = here;
+    for (const n of nodes) {
+      if (found.how[n] >= 8) {
+        press = found.how[n] - 8;
+        const index = mapOfNode(n);
+        to = place(index);
+        if (mine.m.r) ride = { x: mine.m.r.p[0], y: mine.m.r.p[1], row: mine.m.r.f.findIndex((f) => f[0] === index) };
+        break;
+      }
+      const i = n - bases[start];
+      const leg = { x: i % mine.w, y: (i / mine.w) | 0 };
+      // Onto a spinner: which way to step, since where it ends says nothing.
+      const d = found.how[n] - 1;
+      if (mine.spin.has((was.y + STEP[d][1]) * mine.w + was.x + STEP[d][0])) leg.slide = d;
+      legs.push(leg);
+      was = leg;
+    }
+    // Both come out of the way when A is pressed at them.
+    const trees = legs.filter((t) => ["tree", "ball"].includes(mine.things.get(t.y * mine.w + t.x)));
+    return { tiles: legs, press, to, ride, steps: nodes.length, target, trees };
   };
 
   /** The whole search, to ask about any tile: `steps(index, x, y)` is how far
@@ -311,7 +370,7 @@ export function world(meta, tiles) {
       width: c.w, height: c.h,
       at: (x, y) => {
         const i = y * c.w + x;
-        if (c.things.has(i)) return c.things.get(i);
+        if (c.things.has(i) && c.things.get(i) !== "ball") return c.things.get(i);
         if (c.warps.has(i)) return "door";
         if (c.ledge.has(i)) return "ledge";
         return grid.isGrass(x, y) ? "grass" : c.open(i) ? "open" : "wall";
@@ -428,8 +487,8 @@ export function world(meta, tiles) {
    * the other half of whether somewhere is worth training. Somewhere with no
    * way to one is somewhere a run cannot recover from, so it is left out.
    */
-  const placesNear = (here, { code = null, avoid = null, cut = false, limit = 40 } = {}) => {
-    const found = search(here, { avoid, cut });
+  const placesNear = (here, { code = null, limit = 40, ...pass } = {}) => {
+    const found = search(here, pass);
     if (!found) return [];
     const inCentre = new Set(meta.centres.map((c) => c.map));
     const out = [];
@@ -472,7 +531,7 @@ export function world(meta, tiles) {
       .slice(0, limit)
       .map((p) => {
         const from = { x: p.spot.x, y: p.spot.y, map: p.spot };
-        const to = search(from, { avoid, cut, done: (index) => inCentre.has(index) });
+        const to = search(from, { ...pass, done: (index) => inCentre.has(index) });
         return { ...p, centre: to && to.hit >= 0 ? to.far[to.hit] : null };
       })
       .filter((p) => p.centre !== null);
