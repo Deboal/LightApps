@@ -133,6 +133,54 @@ const firstMove = (mon) => {
 };
 
 /**
+ * Choosing a move, and noticing when the game will not have it.
+ *
+ * A SLOWPOKE used DISABLE on WING ATTACK in the middle of Rock Tunnel. The
+ * game said so and put the menu back, and the best move was still WING ATTACK,
+ * and that went round until somebody turned it off. TAUNT, TORMENT and a
+ * choice band do the same by other names, so what is watched is not the names
+ * but the result: a move that was chosen and cost no PP did not happen, and
+ * something else is tried until one does.
+ *
+ * Sleep and paralysis look the same from here and lose nothing by it. When
+ * every move has been turned down the list is forgotten and it starts again.
+ */
+export function movePicker() {
+  const refused = new Set();
+  let who = null;
+  let paid = null;
+  let chosen = null;
+  let left = false;
+  return {
+    /** The best move the game has not just turned down. */
+    pick(mon, foe = null) {
+      const moves = movesOf(mon);
+      if (!moves) return null;
+      const pp = moves.map((m) => m.pp).join();
+      if (mon.record.personality !== who || pp !== paid) {
+        refused.clear();
+        chosen = null;
+        who = mon.record.personality;
+        paid = pp;
+      } else if (left && chosen !== null) {
+        refused.add(chosen);
+        chosen = null;
+      }
+      left = false;
+      const open = { ...mon, record: { ...mon.record, moves: moves.map((m, i) => (refused.has(i) ? { ...m, pp: 0 } : m)) } };
+      const best = bestMove(open, foe);
+      if (best) return best;
+      refused.clear();
+      return bestMove(mon, foe);
+    },
+    /** A was pressed on this one. */
+    took(index) { chosen = index; },
+    /** Called whenever the move list is not up. */
+    away() { if (chosen !== null) left = true; },
+  };
+}
+
+/**
  * Whether this Pokémon has genuinely run out of moves to use.
  *
  * This exists because `bestMove` returns null for two unrelated reasons and
@@ -362,6 +410,7 @@ export function runner(policy, route = null, world = null) {
   // block about in memory between maps, and for a frame of that the bag reads
   // empty with two dozen balls in it.
   let ballless = 0;
+  const picker = movePicker();
   // Turns this battle has refused to be run from.
   let refusals = 0;
   let triedToRun = false;
@@ -858,6 +907,7 @@ export function runner(policy, route = null, world = null) {
             keys: 0,
             done: true,
             final: true,
+            lost: true,
             reason: "Every Pokémon has fainted, so there is nobody left to send out.",
           };
         }
@@ -936,14 +986,15 @@ export function runner(policy, route = null, world = null) {
 
         // Choosing a move, now that the game will say which menu is up.
         if (battle && battle.menu === "move") {
-          const want = bestMove(fighter, fight && fight.foe);
+          const want = picker.pick(fighter, fight && fight.foe);
           if (want) {
             const step = cursorStep(battle.cursor, want.index);
             if (step) {
               return { keys: tapping(elapsed) ? step : 0 };
             }
+            if (tapping(elapsed)) picker.took(want.index);
           }
-        }
+        } else picker.away();
         // Put the action cursor back on FIGHT before confirming it. It starts
         // there and nothing here moves it -- except a battle this ran from,
         // which leaves it on RUN.

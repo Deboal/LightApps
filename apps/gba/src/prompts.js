@@ -8,6 +8,7 @@
 
 import { BTN } from "./buttons.js";
 import { MOVES, moveName } from "./moves.js";
+import { pickFor } from "./matchup.js";
 
 /** Field moves. The game refuses to forget these, and losing one can strand a
  *  save, so they are never offered up. */
@@ -78,18 +79,14 @@ export function learnKeys(state, on) {
 }
 
 /**
- * The buttons for "choose a POKéMON" after a faint: the highest-level one that
- * can still stand. A on a fainted one does nothing, forever.
+ * The buttons for "choose a POKéMON" after a faint: whoever does best against
+ * what is out there. A on a fainted one does nothing, forever.
  *
  * Null means nobody is left to send.
  */
 export function sendOutKeys(state, on) {
   const party = (state && state.party) || [];
-  let best = -1;
-  party.forEach((mon, i) => {
-    if (mon.fainted) return;
-    if (best < 0 || mon.level > party[best].level) best = i;
-  });
+  const best = pickFor(party, state && state.fight && state.fight.foe);
   if (best < 0) return null;
   if (!on) return 0;
   const at = state.menu && Number.isInteger(state.menu.slot) ? state.menu.slot : null;

@@ -10,8 +10,36 @@ import { STATS, totalOf } from "./evs.js";
 import { ballsLeft } from "./catching.js";
 import { moveName } from "./moves.js";
 import { SPECIES } from "./wild.js";
+import { BADGES } from "./atlas.js";
+import { useOf } from "./actions.js";
 
-export function situation(state, atlas) {
+const team = (t) => t.party.map(([s, l]) => `${SPECIES[s]} L${l}`).join(", ");
+
+/** What is in the world and what is left of it, nearest first and cut short:
+ *  the far end of the region does not bear on what to do next. */
+function surroundings(state, world, guide) {
+  const survey = guide && world ? guide.survey(state, world) : null;
+  if (!survey) return {};
+  const near = survey.found.filter((t) => t.status === "open" && t.steps >= 0).sort((a, b) => a.steps - b.steps);
+  const price = (i) => guide.data.items[i][1];
+  return {
+    money: state.bag ? state.bag.money : null,
+    bag: state.bag ? state.bag.items.map((i) => ({ name: guide.itemName(i.id), count: i.count, usable: !!useOf(guide.itemName(i.id)) })) : [],
+    pickups: near.filter((t) => (t.kind === "item" || t.kind === "hidden") && !t.buried).slice(0, 25)
+      .map((t) => ({ name: guide.itemName(t.item) || "coins", place: t.map, steps: t.steps })),
+    shops: near.filter((t) => t.kind === "shop").slice(0, 8)
+      .map((t) => ({ place: t.map, steps: t.steps, sells: t.sells.map((i) => `${guide.itemName(i)} ${price(i)}`) })),
+    trainers: near.filter((t) => t.kind === "trainer").slice(0, 25)
+      .map((t) => ({ name: `${t.kindName} ${t.name}`, place: t.map, steps: t.steps, team: team(t) })),
+    badges: BADGES.map((b, i) => {
+      const t = survey.found.find((f) => f.kind === "trainer" && f.name === b.leader && /_Gym$/.test(f.map));
+      return { name: b.name, leader: b.leader, from: b.from, have: !!(state.badges & (1 << i)), reachable: !!t && t.status === "open" && t.steps >= 0, team: t ? team(t) : "" };
+    }),
+    blocks: [...new Set(survey.blocks.map((b) => `${b.what} at ${b.map} needs ${b.needs.join(" and ")}`))].slice(0, 12),
+  };
+}
+
+export function situation(state, atlas, guide = null) {
   const party = (state && state.party) || [];
   const here = state && state.position;
   const pass = atlas && here ? access(atlas, state) : null;
@@ -35,6 +63,7 @@ export function situation(state, atlas) {
           wild: p.wild.map(([id, low, high, percent]) => `${SPECIES[id]} L${low}-${high} ${percent}%`),
         }))
       : [],
+    ...(here ? surroundings(state, atlas, guide) : {}),
     maps: atlas && here ? atlas.mapsNear(here, pass).map((m) => m.name) : [],
   };
 }

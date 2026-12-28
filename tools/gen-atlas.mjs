@@ -163,7 +163,7 @@ for (const [g, group] of groups.group_order.entries()) {
       if (!fights.length && !sells.length && !gives.length && !mons.length && !OBSTACLE.test(o.graphics_id)) add(things, "person", [o.x, o.y, flag]);
     }
     for (const b of map.bg_events || []) {
-      if (b.type === "hidden_item") add(things, "hidden", [b.x, b.y, need(b.flag), need(b.item), b.quantity || 1]);
+      if (b.type === "hidden_item") add(things, "hidden", [b.x, b.y, need(b.flag), need(b.item), b.quantity || 1, b.underfoot ? 1 : 0]);
     }
     if (things.length) maps[`${g}/${n}`] = things;
   }

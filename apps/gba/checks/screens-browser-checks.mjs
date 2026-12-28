@@ -1,7 +1,7 @@
 // screens-browser-checks.mjs — the Party and Map screens, on the real page.
 //
 //   (cd public && python3 -m http.server 8199 &)
-//   GBA_ROM=... GBA_SAV=... node apps/gba/checks/screens-browser-checks.mjs [party|map]
+//   GBA_ROM=... GBA_SAV=... node apps/gba/checks/screens-browser-checks.mjs [party|map|item]
 //
 // Opens each as a player does and presses the button that hands the game over,
 // which starts a plan with no question to the model. Nothing here signs in.
@@ -58,6 +58,21 @@ if (which === "party") {
   const log = await sheet.locator("text=/Speed \\+\\d+/").first().innerText({ timeout: 5000 }).catch(() => "");
   check("effort earned is written down", /Speed \+\d/.test(log), log);
   await shot("party-log");
+} else if (which === "item") {
+  await page.getByRole("button", { name: "Map", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Map" });
+  await sheet.locator("button", { hasText: "RARE CANDY" }).first().click({ timeout: 8000 });
+  await shot("map-item");
+  await sheet.getByRole("button", { name: "Get it for me" }).click();
+  check("it goes and gets it", await finished());
+  const said = await why();
+  check("and says what it picked up", /Picked up RARE CANDY/.test(said), said);
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Map", exact: true }).click();
+  await sheet.locator("text=Still to do here").waitFor();
+  await page.waitForTimeout(500);
+  const left = await sheet.locator("div", { hasText: /^Still to do here/ }).last().innerText();
+  check("and the map no longer lists it here", !/RARE CANDY/.test(left), left.replace(/\n/g, " ").slice(0, 80));
 } else {
   await page.getByRole("button", { name: "Map", exact: true }).click();
   const sheet = page.getByRole("dialog", { name: "Map" });

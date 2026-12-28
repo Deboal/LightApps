@@ -51,6 +51,18 @@ check("CUT needs the move and the badge", canCut(here()) && !canCut(here({ badge
   check("the S.S. Anne is gone once it has sailed", A.survey(here(), W).reached.any(ship) && !A.survey(here({ sailed: true }), W).reached.any(ship));
 }
 
+// Gyms the story keeps locked. The map said Giovanni could be walked up to
+// from three badges in.
+{
+  const idx = (n) => W.indexOf(...Object.values(map(n)));
+  const at3 = A.survey(here({ sailed: true }), W);
+  check("Giovanni's Gym is locked at three badges", !at3.reached.any(idx("ViridianCity_Gym")) && at3.reached.any(idx("ViridianCity")));
+  check("and says what opens it", at3.blocks.some((b) => b.map === "ViridianCity_Gym" && /seven badges/.test(b.needs[0])));
+  check("with the others in hand it is not", A.survey(here({ sailed: true, badges: 0x7f }), W).reached.any(idx("ViridianCity_Gym")));
+  check("Erika's is open to anybody who can cut a tree", at3.reached.any(idx("CeladonCity_Gym")));
+  check("a ship that has sailed is not called an obstacle", !at3.blocks.some((b) => /SSAnne/.test(b.map)));
+}
+
 // -- effort. The numbers below were read off a real cartridge.
 const zard = { species: speciesOf("CHARIZARD"), level: 36, personality: 22 }; // Sassy
 const real = [[0, 21, 16, 111], [1, 30, 18, 77], [2, 27, 35, 73], [3, 12, 255, 93], [4, 23, 66, 97], [5, 6, 0, 74]];
