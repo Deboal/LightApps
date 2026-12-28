@@ -20,7 +20,8 @@ import { follower, usable, ROUTE_STUCK } from "./route.js";
 // by the time either is called, both modules have finished evaluating.
 import { drive } from "./drive.js";
 import { sameKey, slotOfMon } from "./recovery.js";
-import { healTrip, goTo, leadWith, closedTo } from "./journey.js";
+import { healTrip, goTo, leadWith, access } from "./journey.js";
+import { STATS, MAX_TOTAL, placesFor, totalOf, yieldOf } from "./evs.js";
 import { learnKeys, learnNote, sendOutKeys } from "./prompts.js";
 import { catchKeys, ballsLeft } from "./catching.js";
 import { SPECIES, TYPES, against } from "./wild.js";
@@ -48,6 +49,9 @@ const DIRS = [BTN.LEFT, BTN.DOWN, BTN.RIGHT, BTN.UP];
  *  than a pattern: wander freely inside this radius, and head back the moment
  *  it is exceeded. */
 const LEASH = 4;
+
+/** Past this many levels of mismatch, losing is the likely result. */
+export const TOO_HARD = 4;
 
 /**
  * How badly a place suits a level, in levels. Nought is a good match: the wild
@@ -341,10 +345,16 @@ export function runner(policy, route = null, world = null) {
   let strays = 0;
   // Frames in a row with nobody left standing; see the party prompt below.
   let nobody = 0;
+  // Times the one being trained has been knocked out since this run began.
+  let knockouts = 0;
+  let wasUp = true;
   // A species to catch rather than a level to reach. Everything else about the
   // run is the same -- the grass, the healing, the walking -- except that the
   // battles it wants are the ones with this in them.
   const seeking = (policy && policy.catch) || 0;
+  // Effort to raise instead of a level: `{ stat, target }`. The battles worth
+  // having are the ones against something that gives that stat.
+  const effort = (policy && policy.evs) || null;
   let softened = 0;
   let lastFoeHp = null;
   let caught = false;
@@ -607,6 +617,10 @@ export function runner(policy, route = null, world = null) {
         wrongFighter = 0;
       }
       const share = mon.maxHp ? mon.hp / mon.maxHp : 0;
+      if (mon.record) {
+        if (wasUp && mon.hp === 0) knockouts++;
+        wasUp = mon.hp > 0;
+      }
       ticks++;
       ballless = seeking && state.bag && ballsLeft(state.bag) === 0 ? ballless + 1 : 0;
 
@@ -694,7 +708,14 @@ export function runner(policy, route = null, world = null) {
         if (!canHeal) return { keys: 0, done: true, final: true, reason: `${mon.name} fainted.` };
         needsHeal = true;
       }
-      if (!seeking && mon.level >= stopAtLevel) {
+      if (effort && mon.record) {
+        const has = mon.record.evs[STATS[effort.stat].key];
+        if (has >= effort.target) finished = `${mon.name} has ${has} ${STATS[effort.stat].label} effort.`;
+        else if (totalOf(mon.record.evs) >= MAX_TOTAL) {
+          finished = `${mon.name} has all ${MAX_TOTAL} effort points it can hold, ${has} of them in ${STATS[effort.stat].label}.`;
+        }
+      }
+      if (!seeking && !effort && mon.level >= stopAtLevel) {
         finished = `${mon.name} reached level ${mon.level}.`;
       }
       if (finished && !state.inBattle) {
@@ -875,7 +896,8 @@ export function runner(policy, route = null, world = null) {
         }
         // Not the one. Leaving costs a turn and fighting costs several, and
         // nothing about it is a reason to go and be healed.
-        const passing = seeking && canFlee && !wanted && mode === "grind";
+        const useless = effort && !(battle && battle.trainer) && fight && fight.foe && yieldOf(fight.foe.species, effort.stat) === 0;
+        const passing = ((seeking && !wanted) || useless) && canFlee && mode === "grind";
 
         const why =
           !canFlee ? null
@@ -1137,13 +1159,21 @@ export function runner(policy, route = null, world = null) {
         // winning, so somewhere full of things ten levels up is passed over
         // however close it is; catching goes where the species is.
         const suits = (p) => (seeking ? 0 : mismatch(p.wild, mon.level, mon));
-        const near = world.placesNear(here, { code: state.code, avoid: closedTo(world, state) })
+        const near = world.placesNear(here, { code: state.code, ...access(world, state) })
           .filter(lives)
           .map((p) => ({ ...p, cost: suits(p) * 100 + p.steps }))
           .sort((a, b) => a.cost - b.cost);
+        if (effort) {
+          // Ranked by effort instead, though still not somewhere it would lose.
+          const good = placesFor(near, effort.stat, suits).filter((p) => p.hard < TOO_HARD);
+          near.splice(0, near.length, ...good);
+        }
         const at = near.findIndex((p) => p.mapGroup === here.map.mapGroup && p.mapNum === here.map.mapNum);
         if (seeking && !near.length) {
           return { keys: 0, done: true, final: true, reason: `No ${SPECIES[seeking]} lives anywhere you can walk to from here.` };
+        }
+        if (effort && !near.length) {
+          return { keys: 0, done: true, final: true, reason: `Nothing you can walk to from here gives ${STATS[effort.stat].label} effort at a level ${mon.name} can manage.` };
         }
         // Standing in the right grass already is the best answer there is.
         const patchHere = at === 0 && world.grassPatch(here.map.mapGroup, here.map.mapNum, here);
@@ -1249,6 +1279,13 @@ export function runner(policy, route = null, world = null) {
         } else {
           return { keys: towards(out.key) | BTN.B };
         }
+      }
+
+      // Knocked out here twice. Healing and going back is the plan that lost
+      // both times, so this gives the place up and lets whoever is running it
+      // pick another. Not for a catch: that has to be where the species is.
+      if (canPlan && !seeking && knockouts >= 2) {
+        return { keys: 0, done: true, reason: `${mon.name} keeps being knocked out here, so this is not the place for it.` };
       }
 
       // Hurt enough to be worth the trip, and there is a way to make it.

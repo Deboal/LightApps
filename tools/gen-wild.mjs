@@ -68,6 +68,19 @@ for (const e of table.encounters) {
   wild[code][index[e.map].join("/")] ??= [...seen.values()].sort((a, b) => b[3] - a[3]);
 }
 
+// What beating one is worth, and what it was born with. Six digits and six
+// numbers, in the order the game keeps them: HP, Attack, Defense, Speed,
+// Special Attack, Special Defense.
+const STATS = ["HP", "Attack", "Defense", "Speed", "SpAttack", "SpDefense"];
+const yields = {};
+const bases = {};
+for (const [, name, body] of read("src/data/pokemon/species_info.h").matchAll(/\[SPECIES_(\w+)\]\s*=\s*\{([\s\S]*?)\n\s{4}\}/g)) {
+  if (!(name in ids) || !/evYield_HP/.test(body)) continue;
+  const n = (field) => Number(body.match(new RegExp(`\\.${field}\\s*=\\s*(\\d+)`))[1]);
+  yields[ids[name]] = STATS.map((s) => n(`evYield_${s}`)).join("");
+  bases[ids[name]] = STATS.map((s) => n(`base${s}`));
+}
+
 const out = `// wild.js -- generated from pokefirered by tools/gen-wild.mjs. Do not hand-edit.
 
 /** Species names by the game's own id, which is not the Pokédex number. */
@@ -82,6 +95,13 @@ export const WILD = ${JSON.stringify(wild)};
 
 /** The two types of each species, by id. */
 export const TYPES = ${JSON.stringify([...names].map((_, i) => types[i] || 0))};
+
+/** Effort values for beating one, a digit a stat: HP, Attack, Defense, Speed,
+ *  Special Attack, Special Defense. The order is the game's. */
+export const EV_YIELD = ${JSON.stringify([...names].map((_, i) => yields[i] || 0))};
+
+/** Base stats in the same order. */
+export const BASE = ${JSON.stringify([...names].map((_, i) => bases[i] || 0))};
 
 /** Type matchups that are not ordinary, as "attacking/defending". */
 const CHART = ${JSON.stringify(chart)};

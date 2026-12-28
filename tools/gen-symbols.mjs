@@ -71,6 +71,7 @@ const WANTED = {
   // on YES, and A on the first one deletes a move for good.
   gBattlescriptCurrInstr: "which battle script instruction is running",
   gBattleMons: "both sides' live stats in battle, 0x58 bytes each; the foe is the second",
+  gEnemyParty: "the other side; the first of them is the wild Pokémon in front of you",
   gBattleOutcome: "how the battle ended; 7 is caught",
   gBagMenuState: "which pocket is open and where its cursor is",
   gSaveBlock2Ptr: "SaveBlock2, whose encryptionKey hides item counts and money",

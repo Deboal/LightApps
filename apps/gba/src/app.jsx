@@ -10,6 +10,11 @@ import { planRunner, problemsWith, stepText } from "./plan.js";
 import { situation } from "./situation.js";
 import { loadWorld } from "./world.js";
 import * as route from "./route.js";
+import { panel, Button } from "./ui.jsx";
+import { PartyPanel } from "./partyview.jsx";
+import { MapPanel } from "./mapview.jsx";
+import { loadAtlas } from "./atlas.js";
+import { evLog, STATS } from "./evs.js";
 import * as autopilot from "./autopilot.js";
 
 // GBA — a Game Boy Advance emulator. The core is Rust compiled to WebAssembly
@@ -171,34 +176,6 @@ function download(bytes, name) {
 // ----------------------------------------------------------------------------
 // UI pieces
 // ----------------------------------------------------------------------------
-
-const panel = {
-  background: "var(--panel)",
-  border: "1px solid var(--line)",
-  borderRadius: 12,
-};
-
-function Button({ children, onClick, tone, disabled, style }) {
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      style={{
-        ...panel,
-        background: tone === "accent" ? "var(--accent)" : "var(--panel)",
-        borderColor: tone === "accent" ? "var(--accent)" : "var(--line)",
-        padding: "10px 14px",
-        fontSize: 14,
-        fontWeight: 600,
-        opacity: disabled ? 0.5 : 1,
-        cursor: disabled ? "default" : "pointer",
-        ...style,
-      }}
-    >
-      {children}
-    </button>
-  );
-}
 
 // Mix a hex colour towards black or white. The buttons' sides and highlights
 // are derived from their face colour rather than hand-picked, so a new button
@@ -926,53 +903,18 @@ const LINK_PHASES = {
   over: "Session ended",
 };
 
-function PartyPanel({ party, world, gameName, onClose }) {
+/**
+ * What the AI player acts on, shown raw.
+ *
+ * Not much use to a player and a great deal of use to whoever is working out
+ * why a run did something odd, so it lives behind a tab rather than nowhere.
+ */
+function Readings({ world, gameName }) {
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.7)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, zIndex: 10 }}>
-      <div style={{ ...panel, padding: 20, maxWidth: 420, width: "100%" }}>
-        <h2 style={{ margin: "0 0 4px", fontSize: 18 }}>Party</h2>
-        <p style={{ color: "var(--dim)", fontSize: 13, margin: "0 0 16px", lineHeight: 1.5 }}>
-          Read out of {gameName}'s own memory while it runs — not from the
-          screen. This is what something driving the game would act on.
-        </p>
-        {!party && (
-          <p style={{ color: "var(--dim)", fontSize: 13 }}>
-            Nothing shaped like a party in memory yet. It appears once a save is
-            loaded and the game is past its title screen.
-          </p>
-        )}
-        {party &&
-          party.map((mon) => {
-            const share = mon.maxHp ? mon.hp / mon.maxHp : 0;
-            return (
-              <div key={mon.slot} style={{ display: "flex", alignItems: "center", gap: 10, padding: "7px 0" }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 14, fontWeight: 600 }}>
-                    {mon.name || "—"}{" "}
-                    <span style={{ color: "var(--dim)", fontWeight: 400 }}>Lv {mon.level}</span>
-                  </div>
-                  <div style={{ height: 5, background: "var(--line)", borderRadius: 3, marginTop: 4, overflow: "hidden" }}>
-                    <div
-                      style={{
-                        width: `${Math.round(share * 100)}%`,
-                        height: "100%",
-                        background: share > 0.5 ? "var(--accent)" : share > 0.2 ? "#e8b14a" : "var(--accent2)",
-                      }}
-                    />
-                  </div>
-                </div>
-                <div style={{ fontSize: 12, color: mon.fainted ? "var(--accent2)" : "var(--dim)", width: 68, textAlign: "right" }}>
-                  {mon.fainted ? "fainted" : `${mon.hp}/${mon.maxHp}`}
-                </div>
-              </div>
-            );
-          })}
-        {/* What the AI player actually acts on, shown raw.
-            The tile is a strong read: press LEFT and x falls by one. The
-            battle flag is not -- it comes from the game's own struct but has
-            never been watched turning on here, which is why the runner
-            cross-checks it against HP falling rather than trusting it. One
-            wild encounter with this panel open settles it. */}
+    <div>
+      <p style={{ color: "var(--dim)", fontSize: 13, margin: 0, lineHeight: 1.5 }}>
+        Read out of {gameName}'s own memory while it runs, not from the screen.
+      </p>
         {world && (
           <div style={{ marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--line)", fontSize: 12, color: "var(--dim)", lineHeight: 1.7 }}>
             <div>
@@ -1005,11 +947,6 @@ function PartyPanel({ party, world, gameName, onClose }) {
             </div>
           </div>
         )}
-
-        <div style={{ marginTop: 18 }}>
-          <Button onClick={onClose}>Close</Button>
-        </div>
-      </div>
     </div>
   );
 }
@@ -1710,6 +1647,8 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
   const [party, setParty] = useState(null);
   const [world, setWorld] = useState(null);
   const [partyOpen, setPartyOpen] = useState(false);
+  const [live, setLive] = useState(null);
+  const [foe, setFoe] = useState(null);
   // The map data, once and only for cartridges it describes. `world` above is
   // a live readout of the running game; this is the atlas -- where the walls
   // are, which doors lead where, and where the Pokémon Centers are. About
@@ -1717,6 +1656,12 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
   // anyone who never opens the Auto panel.
   const [atlas, setAtlas] = useState(null);
   const atlasRef = useRef(null);
+  // What is in the world, as opposed to where its walls are.
+  const [guide, setGuide] = useState(null);
+  const [mapOpen, setMapOpen] = useState(false);
+  const evs = useRef(null);
+  if (!evs.current) evs.current = evLog();
+  const observe = useCallback(() => game.readState(core, code), [core, code]);
 
   // The AI player. As with the link session, the frame loop reads a ref and
   // never React state: `autoRef` holds the runner, the cartridge code it was
@@ -2185,6 +2130,9 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
         if (!loaded.covers(code)) return;
         atlasRef.current = loaded;
         setAtlas(loaded);
+        // Separate and allowed to fail: without it the map and the item
+        // locations are missing, and everything that plays still works.
+        loadAtlas("assets/atlas.json").then((made) => { if (alive) setGuide(made); }).catch(() => {});
       })
       .catch(() => {
         // No atlas is a working state, not a broken one: the player can still
@@ -2328,6 +2276,9 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
         fieldLocked: game.fieldLockedOf(iwram, code),
         menu: game.partyMenuOf(ewram, code),
       });
+      const now = game.readState(core, code);
+      setLive(now);
+      setFoe(now.inBattle && now.battle && !now.battle.trainer ? game.foeOf(ewram, code) : null);
     };
     read();
     const tick = setInterval(read, 500);
@@ -2521,6 +2472,8 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
             returned: taken.returned,
           });
         }
+        // Effort earned, noted as it is earned, whoever is playing.
+        if (game.supports(code)) evs.current.see(game.partyOf(game.ewram(core), code));
         const running = autoRef.current;
         if (running) {
           setAuto((prev) =>
@@ -3176,6 +3129,7 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
         </button>
         <Button onClick={openStates}>States</Button>
         {game.supports(code) && <Button onClick={() => setPartyOpen(true)}>Party</Button>}
+        {atlas && guide && <Button onClick={() => setMapOpen(true)}>Map</Button>}
         {game.supports(code) && (
           <Button onClick={() => setAutoOpen(true)} tone={auto && auto.running ? "accent" : undefined}>
             {auto && auto.running ? "Playing…" : "Auto"}
@@ -3247,7 +3201,7 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
         <AutoPanel
           party={party}
           atlas={atlas}
-          observe={() => game.readState(core, code)}
+          observe={observe}
           auto={auto}
           route={savedRoute}
           recording={recording}
@@ -3276,7 +3230,33 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
         />
       )}
       {partyOpen && (
-        <PartyPanel party={party} world={world} gameName={game.gameName(code)} onClose={() => setPartyOpen(false)} />
+        <PartyPanel
+          party={party} state={live} foe={foe} world={atlas} atlas={guide} log={evs.current}
+          busy={!!(auto && auto.running) || !!link}
+          raw={<Readings world={world} gameName={game.gameName(code)} />}
+          // No question for the model here: which stat and how much is the
+          // whole plan, so it starts at once and costs nothing.
+          onTrain={(mon, stat, to) => {
+            setPartyOpen(false);
+            startAuto({
+              name: `${STATS[stat].label} for ${mon.name}`,
+              summary: `Fights only what raises ${STATS[stat].label}, and stops at ${to}.`,
+              steps: [{ do: "evs", slot: mon.slot, stat: STATS[stat].key, level: to, place: null, species: null }],
+            });
+          }}
+          onClose={() => setPartyOpen(false)}
+        />
+      )}
+      {mapOpen && (
+        <MapPanel
+          world={atlas} atlas={guide} observe={observe}
+          busy={!!(auto && auto.running) || !!link}
+          onGo={(place) => {
+            setMapOpen(false);
+            startAuto({ name: "Walk", summary: "Walks there and stops.", steps: [{ do: "go", place, slot: null, species: null, level: null }] });
+          }}
+          onClose={() => setMapOpen(false)}
+        />
       )}
 
       {linkOpen && (

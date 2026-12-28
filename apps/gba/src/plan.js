@@ -19,7 +19,8 @@
 
 import { BTN } from "./buttons.js";
 import { drive } from "./drive.js";
-import { goTo, healTrip, leadWith, closedTo } from "./journey.js";
+import { goTo, healTrip, leadWith, access } from "./journey.js";
+import { STATS, FULL, MAX_TOTAL, statOf, totalOf } from "./evs.js";
 import { learnKeys } from "./prompts.js";
 import { runner } from "./policy.js";
 import { sameKey, slotOfMon, TRIES } from "./recovery.js";
@@ -41,6 +42,7 @@ export function stepText(step, party) {
     case "heal": return "Heal at the nearest Pokémon Center";
     case "lead": return `Put ${nameOf(step, mon)} first`;
     case "train": return `Train ${nameOf(step, mon)} to level ${step.level}${at}`;
+    case "evs": return `Raise ${nameOf(step, mon)}'s ${STATS[statOf(step.stat)] ? STATS[statOf(step.stat)].label : "?"} effort to ${step.level}${at}`;
     case "catch": return `Catch a ${nameOf(step, null)}${at}`;
     default: return step.do;
   }
@@ -57,20 +59,26 @@ export function problemsWith(plan, { party, world }) {
   if (!Array.isArray(steps) || steps.length === 0) return ["there is nothing in this plan to do"];
   let caughtOne = false;
   for (const step of steps) {
-    if (!["go", "heal", "lead", "train", "catch"].includes(step.do)) { out.push(`"${step.do}" is not something it can do`); continue; }
+    if (!["go", "heal", "lead", "train", "evs", "catch"].includes(step.do)) { out.push(`"${step.do}" is not something it can do`); continue; }
     if (step.place && (!world || !world.standAt(step.place))) out.push(`there is no place called ${step.place}`);
     if (step.do === "go" && !step.place) out.push("a trip needs somewhere to go");
     if (step.species && !speciesOf(step.species)) out.push(`there is no Pokémon called ${step.species}`);
     if (step.do === "catch" && !step.species) out.push("it was not told what to catch");
     if (step.do === "train" && !(step.level >= 2 && step.level <= 100)) out.push("training needs a level to stop at");
-    if (step.do === "train" || step.do === "lead") {
+    if (step.do === "evs") {
+      if (statOf(step.stat) < 0) out.push(`"${step.stat}" is not a stat`);
+      if (!(step.level >= 1 && step.level <= 255)) out.push("effort needs an amount to stop at, up to 252");
+      const mon = Number.isInteger(step.slot) && party && party[step.slot];
+      if (mon && mon.record && totalOf(mon.record.evs) >= MAX_TOTAL) out.push(`${mon.name} already has all ${MAX_TOTAL} effort points it can hold`);
+    }
+    if (["train", "lead", "evs"].includes(step.do)) {
       const bySlot = Number.isInteger(step.slot) && party && party[step.slot];
       if (!bySlot && !step.species) out.push("it does not say which Pokémon");
       if (!bySlot && step.species && !caughtOne && party && !party.some((m) => m.record && m.record.species === speciesOf(step.species))) {
         out.push(`there is no ${step.species} in the party`);
       }
     }
-    if (!world && step.do !== "lead" && step.do !== "train") out.push("this cartridge's maps are not known, so it cannot travel");
+    if (!world && !["lead", "train", "evs"].includes(step.do)) out.push("this cartridge's maps are not known, so it cannot travel");
     if (step.do === "catch") caughtOne = true;
   }
   return [...new Set(out)];
@@ -152,7 +160,7 @@ export function planRunner(plan, { world = null, route = null, io = null, tries 
 
   const spotFor = (step, state) => {
     if (!step.place || !world) return null;
-    const near = world.placesNear(state.position, { code: state.code, avoid: closedTo(world, state) });
+    const near = world.placesNear(state.position, { code: state.code, ...access(world, state) });
     const map = world.standAt(step.place);
     const found = map && near.find((p) => p.mapGroup === map.mapGroup && p.mapNum === map.mapNum);
     return found ? found.spot : null;
@@ -161,7 +169,7 @@ export function planRunner(plan, { world = null, route = null, io = null, tries 
   /** Begin the current step. Returns a reason if it cannot even start. */
   const begin = (step, state) => {
     const party = state.party;
-    if (step.do === "train" || step.do === "lead") {
+    if (["train", "lead", "evs"].includes(step.do)) {
       want = subject(step, party);
       if (!want) {
         const caught = step.species && finishedSteps.some((s) => s.do === "catch");
@@ -180,6 +188,8 @@ export function planRunner(plan, { world = null, route = null, io = null, tries 
       const spot = attempt === 0 ? named : null;
       if (step.do === "train") {
         current = { run: runner({ ...common, slot: slotOfMon(party, want, 0), stopAtLevel: step.level, ...(spot ? { spot, attempt: 0 } : {}) }, route, world) };
+      } else if (step.do === "evs") {
+        current = { run: runner({ ...common, slot: slotOfMon(party, want, 0), evs: { stat: statOf(step.stat), target: Math.min(step.level, FULL) }, ...(spot ? { spot, attempt: 0 } : {}) }, route, world) };
       } else {
         current = { run: runner({ ...common, slot: 0, catch: speciesOf(step.species), ...(spot ? { spot, attempt: 0 } : {}) }, route, world) };
       }
@@ -199,6 +209,11 @@ export function planRunner(plan, { world = null, route = null, io = null, tries 
       case "heal": return party.length > 0 && party.every((m) => m.hp === m.maxHp);
       case "lead": return sameKey(party[0], want);
       case "train": { const m = party[slotOfMon(party, want, -1)]; return !!m && m.level >= step.level; }
+      case "evs": {
+        const m = party[slotOfMon(party, want, -1)];
+        if (!m || !m.record) return false;
+        return m.record.evs[STATS[statOf(step.stat)].key] >= Math.min(step.level, FULL) || totalOf(m.record.evs) >= MAX_TOTAL;
+      }
       case "catch": return !!(out && out.ok);
       default: return false;
     }

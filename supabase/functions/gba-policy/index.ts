@@ -117,16 +117,16 @@ condition unmistakable. If you are sending them somewhere, say where.`;
 //
 // The first version had one verb, so "catch a Pikachu" came back as a grind,
 // there being nothing else for it to come back as and no way to say so. This
-// one has the five things the runtime can do and prove it did, and `cannot`.
+// one has only the things the runtime can do and prove it did, and `cannot`.
 
 const Step = z.object({
-  do: z.enum(["go", "heal", "lead", "train", "catch"]).describe("Which kind of step this is."),
+  do: z.enum(["go", "heal", "lead", "train", "evs", "catch"]).describe("Which kind of step this is."),
   slot: z
     .number()
     .int()
     .nullable()
     .describe(
-      "train and lead: which party member, as its number in the party list. Always " +
+      "train, evs and lead: which party member, as its number in the party list. Always " +
         "the number it has now, even if earlier steps reorder the party. Null for " +
         "other steps, and null for a Pokemon an earlier step catches."
     ),
@@ -134,18 +134,29 @@ const Step = z.object({
     .string()
     .nullable()
     .describe(
-      "catch: the species to catch. train and lead: the species, only when it is one " +
+      "catch: the species to catch. train, evs and lead: the species, only when it is one " +
         "an earlier step catches. Null otherwise."
     ),
   place: z
     .string()
     .nullable()
     .describe(
-      "go: where, copied exactly from one of the lists. train and catch: a name copied " +
+      "go: where, copied exactly from one of the lists. train, evs and catch: a name copied " +
         "exactly from the wild Pokemon list, or null to let the runtime pick the nearest " +
         "suitable one. Null for other steps."
     ),
-  level: z.number().int().nullable().describe("train: the level to stop at, 2 to 100. Null otherwise."),
+  level: z
+    .number()
+    .int()
+    .nullable()
+    .describe(
+      "train: the level to stop at, 2 to 100. evs: the EVs that stat should have when " +
+        "it stops, counting those it has now, at most 252. Null otherwise."
+    ),
+  stat: z
+    .enum(["hp", "atk", "def", "spe", "spa", "spd"])
+    .nullable()
+    .describe("evs: which stat. spe is Speed, spa Special Attack, spd Special Defense. Null otherwise."),
 });
 
 const Plan = z.object({
@@ -168,14 +179,15 @@ const Plan = z.object({
 
 const PLAN_SYSTEM = `You turn a player's request into a short list of steps that a program carries out in their game of Pokemon FireRed or LeafGreen while they are away.
 
-The program can do exactly five things:
-- go: walk to a named place, fighting or running from what it meets.
+The program can do exactly six things:
+- go: walk to a named place, fighting or running from what it meets. It cuts down trees on the way when the party can, and the lists below already allow for that.
 - heal: walk to the nearest Pokemon Center and heal everyone.
 - lead: put a party member first.
 - train: put a party member first and fight wild Pokemon until it reaches a level. It travels to the grass, heals when it needs to and returns, all without separate steps.
+- evs: raise one stat's effort values (EVs) by fighting only wild Pokemon that give them. It travels and heals by itself too. One stat a step.
 - catch: walk to where a species lives and throw balls until one is caught. It travels and heals by itself too.
 
-It cannot do anything else. It cannot buy or use items, teach moves, use Cut, Surf or any other field move, battle a chosen trainer or Gym, talk to people, trade, evolve something on request, or get anything out of the PC.
+It cannot do anything else. It cannot buy or use items, teach moves, use Surf, Strength, Flash or any other field move, pick up items, battle a chosen trainer or Gym, talk to people, trade, evolve something on request, or get anything out of the PC.
 
 Use the fewest steps that do what was asked. Do not add a go, heal or lead before a train or catch, since those already include it, unless the player asked for it.
 
@@ -184,6 +196,8 @@ The lists you are given are read from this save and are complete: a place that i
 A Pokemon caught while the party has six goes to the PC, where the program cannot reach it. Do not follow such a catch with steps about that Pokemon; say so in cannot.
 
 When training, prefer a place whose wild Pokemon are near or a little below the trainee's level and which it matches up well against, with a Pokemon Center not far off. If the player gave no level, use five above its current one.
+
+EVs: a Pokemon can hold 510 in all and 252 is a full stat. Nothing takes them back, so do not plan more than it has left. When asked to train EVs without a stat, choose the one or two that suit its species and moves. IVs are fixed at birth: if asked to raise them, say so in cannot.
 
 If only part of the request can be done, plan that part and use cannot for the rest. If the request is not something for this program at all, return no steps and say why in cannot. Never stretch a request into something it did not ask for.`;
 
@@ -201,7 +215,10 @@ function describe(body: Record<string, unknown>): string {
       (mon, i) =>
         `${i}. ${text(mon.name)}${mon.species && mon.species !== mon.name ? ` (a ${text(mon.species)})` : ""}, ` +
         `level ${Number(mon.level)}, ${Number(mon.hp)}/${Number(mon.maxHp)} HP` +
-        (Array.isArray(mon.moves) && mon.moves.length ? `, knows ${mon.moves.slice(0, 4).map((m) => text(m)).join(", ")}` : "")
+        (Array.isArray(mon.moves) && mon.moves.length ? `, knows ${mon.moves.slice(0, 4).map((m) => text(m)).join(", ")}` : "") +
+        (mon.evs && typeof mon.evs === "object"
+          ? `, EVs ${Object.entries(mon.evs as Record<string, unknown>).slice(0, 7).map(([k, v]) => `${text(k, 12)} ${Number(v)}`).join(" ")}`
+          : "")
     ),
     "",
     `Standing in: ${text(body.at) || "somewhere unknown"}`,
