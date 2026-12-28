@@ -139,8 +139,8 @@ if the fix had never shipped.
 
 ## Plans: how a sentence becomes play
 
-`gba-policy` turns a sentence into a list of steps from ten verbs -- go, heal,
-lead, train, evs, catch, pickup, buy, use, fight -- plus `cannot`, for the part
+`gba-policy` turns a sentence into a list of steps from eleven verbs -- go,
+heal, lead, train, evs, catch, pickup, buy, use, fight, story -- plus `cannot`, for the part
 it will not do. `plan.js`
 carries the list out. The order for adding a verb is fixed: teach `plan.js` to
 do it *and to check it happened* (`went`), then `problemsWith`, then the
@@ -177,7 +177,8 @@ autoplayer cannot go.
 
 - What a player can get past is `access(world, state)` in `journey.js`: closed
   story gates (the `GATES` table, each with the flag that opens it and what it
-  wants) and whether trees can be cut. Pass it to every route question.
+  wants), whether trees can be cut, barriers that fall when somebody is beaten,
+  sleepers that have been woken, and lifts that will run. Pass it to every route question.
   A new ability belongs there and nowhere else.
 - `evs.js` has the effort and IV arithmetic, checked against stats read off a
   real cartridge. The game banks effort after a battle and adds it to the
@@ -201,6 +202,38 @@ from a run that broke:
 - **A move that cost no PP was refused.** DISABLE, TAUNT and TORMENT all put
   the menu back; `movePicker` tries another rather than knowing their names.
 - Long walks are `goSafely`, which breaks off to a Centre when the lead is worn.
+- **A state is a snapshot.** `readState` copies whatever it hands out. A view
+  over the machine's memory dies when that memory grows, which taking a save
+  state does, and a dead view answers "not set" to every flag.
+- **Anything started is seen through** (`seeThrough`): talk, a battle, more
+  talk, until it has been quiet for half a second. Somebody else can speak
+  first, and a flag can be set before the battle it is about: a SNORLAX's is.
+
+## The story
+
+`story.js` is the part of the game done in order, a row a milestone: what comes
+first, the flags it sets, how to do it, and the flag that proves it. To add one,
+write the row; nothing else lists them.
+
+- `prepare` in `plan.js` puts the missing ones in front of a step that cannot
+  be reached. It supposes a milestone done (`supposing`) and searches the world
+  again, so which story a place needs is worked out and never written down.
+  The model is not asked to know it.
+- Each milestone is its own step with its own save state. Losing to Giovanni
+  goes back to before Giovanni, with the LIFT KEY.
+- `fight` moves the mark up to just before the challenge (`checkpoint`), so
+  losing costs the battle and not the walk. After two losses the plan trains
+  the strongest two levels and goes back, at most three times.
+- `medicine.js` gives a potion or a cure in a battle that was set out for: a
+  potion only when it gives back more than the foe is taking, a cure for TOXIC
+  and sleep always.
+- Read the script in the decompilation before writing a row. It says which flag
+  is set when, who is removed, and what is asked.
+- Items on the ground are walls until picked up. The search goes round one if
+  it can and picks it up if it cannot; a spinner in the Rocket Hideout shuts
+  you in with one.
+- Running from the ghost Marowak only brings it back, so the rule about not
+  bothering with the weak does not apply to it (`battle.ghost`).
 
 ## Playing it headless
 

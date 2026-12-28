@@ -21,7 +21,9 @@ import { BTN } from "./buttons.js";
 import { drive } from "./drive.js";
 import { goSafely, healTrip, leadWith, access } from "./journey.js";
 import { buy, collect, fight, itemOf, useItem, useOf } from "./actions.js";
+import { STORY, canReach, chainTo, goalOf, whatOpens } from "./story.js";
 import { STATS, FULL, MAX_TOTAL, statOf, totalOf } from "./evs.js";
+import { strongest } from "./matchup.js";
 import { learnKeys } from "./prompts.js";
 import { runner } from "./policy.js";
 import { sameKey, slotOfMon, TRIES } from "./recovery.js";
@@ -34,9 +36,9 @@ export const placeName = (name) =>
 const nameOf = (step, mon) =>
   (mon && mon.name) || (step.species ? SPECIES[speciesOf(step.species)] || step.species : "it");
 
-const VERBS = ["go", "heal", "lead", "train", "evs", "catch", "pickup", "buy", "use", "fight"];
+const VERBS = ["go", "heal", "lead", "train", "evs", "catch", "pickup", "buy", "use", "fight", "story"];
 /** The ones that need to know what is in the world as well as where. */
-const WORLDLY = ["pickup", "buy", "use", "fight"];
+const WORLDLY = ["pickup", "buy", "use", "fight", "story"];
 const many = (n) => (n > 1 ? `${n} × ` : "");
 const plainName = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
@@ -49,6 +51,7 @@ export function stepText(step, party) {
     case "buy": return `Buy ${many(step.count || 1)}${step.item}`;
     case "use": return `Use ${many(step.count || 1)}${step.item}${mon ? ` on ${mon.name}` : ""}`;
     case "fight": return `Fight ${step.trainer}${at}${mon ? ` with ${mon.name}` : ""}`;
+    case "story": return goalOf(step.goal) ? goalOf(step.goal).text : `${step.goal}`;
     case "go": return `Go to ${placeName(step.place)}`;
     case "heal": return "Heal at the nearest Pokémon Center";
     case "lead": return `Put ${nameOf(step, mon)} first`;
@@ -57,6 +60,48 @@ export function stepText(step, party) {
     case "catch": return `Catch a ${nameOf(step, null)}${at}`;
     default: return step.do;
   }
+}
+
+/** The trainers a step could mean, by name or by what they are and a name. */
+const called = (survey, step, world) => {
+  const name = plainName(step.trainer);
+  const map = step.place ? world.standAt(step.place) : null;
+  return survey.found.filter((t) => t.kind === "trainer" &&
+    (!map || (t.mapGroup === map.mapGroup && t.mapNum === map.mapNum)) &&
+    (step.x === undefined || (t.x === step.x && t.y === step.y)) &&
+    [t.name, `${t.kindName} ${t.name}`].some((n) => plainName(n) === name));
+};
+
+/**
+ * Put in what the story wants first.
+ *
+ * "Beat Koga" is one step and seven things to do, and which seven is not a
+ * matter of opinion, so it is worked out here and not left to the model: if
+ * where a step goes cannot be walked to, this looks for the shortest piece of
+ * the story after which it can. Safe to run twice on the same plan.
+ */
+export function prepare(plan, { state, world, atlas }) {
+  if (!plan || !Array.isArray(plan.steps) || !world || !atlas || !state || !state.position) return plan;
+  const steps = [];
+  const doing = [];
+  const first = (goals) => {
+    for (const goal of goals) if (!doing.includes(goal)) { doing.push(goal); steps.push({ do: "story", goal: goal.id }); }
+  };
+  for (const step of plan.steps) {
+    if (step.do === "story" && goalOf(step.goal)) { first(chainTo(goalOf(step.goal), state)); continue; }
+    let test = null;
+    if (step.do === "fight" && plainName(step.trainer)) {
+      test = (s) => called(atlas.survey(s, world), step, world).some((t) => t.status === "open" && t.steps >= 0);
+      // Nobody of that name, or beaten: nothing in the story is the answer.
+      if (!called(atlas.survey(state, world), step, world).some((t) => t.status !== "done")) test = null;
+    } else if (["go", "train", "evs", "catch", "pickup"].includes(step.do) && step.place && world.standAt(step.place)) {
+      test = (s) => canReach(world, s, world.standAt(step.place));
+    }
+    if (test) first(whatOpens(state, test) || []);
+    steps.push(step);
+  }
+  // Asked for something already done: leave it in, to be told so.
+  return steps.length ? { ...plan, steps } : plan;
 }
 
 /**
@@ -81,6 +126,7 @@ export function problemsWith(plan, { party, world, atlas = null }) {
         else if (how.onMon && !(Number.isInteger(step.slot) && party && party[step.slot])) out.push(`it does not say who to use ${atlas.itemName(id)} on`);
       }
     }
+    if (step.do === "story" && !goalOf(step.goal)) out.push(`"${step.goal}" is not a part of the story it can do (it can do ${STORY.map((g) => g.id).join(", ")})`);
     if (step.do === "fight" && !plainName(step.trainer)) out.push("it does not say who to fight");
     if (step.count !== undefined && step.count !== null && !(step.count >= 1 && step.count <= 99)) out.push("a number of things has to be from 1 to 99");
     if (step.place && (!world || !world.standAt(step.place))) out.push(`there is no place called ${step.place}`);
@@ -151,6 +197,9 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
   let at = 0;
   let attempt = 0;
   let current = null; // { run } or { trip }
+  let losses = 0;
+  let toughen = false;
+  let toughened = 0;
   let want = null;
   let before = [];
   let closing = 0;
@@ -166,6 +215,19 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
     battles += run().battles;
     heals += run().heals;
     for (const n of run().notes) if (!notes.includes(n)) notes.push(n);
+  };
+
+  /**
+   * Bring the mark forward, part of the way through a step.
+   *
+   * Only from somewhere worth coming back to: in the open, with nothing gone
+   * that was there when the step began.
+   */
+  const checkpoint = (state) => {
+    if (!io || !state.party || state.party.some((m) => !m.record) || state.inBattle || state.fieldLocked === true) return;
+    if (damage(before, state.party, [...notes, ...(run() ? run().notes : [])])) return;
+    before = inventory(state.party);
+    io.mark();
   };
 
   /** Which Pokémon a step is about, in the party as it is now. */
@@ -244,6 +306,11 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
         .sort((a, b) => a.steps - b.steps);
       return () => collect(world, atlas, choose, count);
     }
+    if (step.do === "story") {
+      const goal = goalOf(step.goal);
+      if (goal.done(state)) return function* () { return { ok: true, reason: `${goal.text}: already done.` }; };
+      return () => goal.run(world, atlas, checkpoint);
+    }
     if (step.do === "buy") return () => buy(world, atlas, itemOf(atlas, step.item), step.count || 1);
     if (step.do === "use") {
       const id = itemOf(atlas, step.item);
@@ -261,11 +328,7 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
     }
     // Somebody to fight. Called by name, or by what they are and a name, and
     // the nearest if there are several of them.
-    const name = plainName(step.trainer);
-    const here = inPlace(step);
-    const all = atlas.survey(state, world).found.filter((t) => t.kind === "trainer" && here(t) &&
-      (step.x === undefined || (t.x === step.x && t.y === step.y)) &&
-      [t.name, `${t.kindName} ${t.name}`].some((n) => plainName(n) === name));
+    const all = called(atlas.survey(state, world), step, world);
     if (!all.length) return `There is no trainer called ${step.trainer}`;
     const left = all.filter((t) => t.status === "open");
     if (!left.length) return all.some((t) => t.status === "done") ? `${step.trainer} has already been beaten` : `${step.trainer} is not there at the moment`;
@@ -273,7 +336,7 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
     if (!near.length) return `There is no way to walk to ${step.trainer} yet`;
     want = Number.isInteger(step.slot) ? subject(step, state.party) : null;
     const lead = want;
-    return () => fight(world, near[0], { lead });
+    return () => fight(world, near[0], { lead, checkpoint });
   };
 
   /** Did it happen? Asked of the game rather than of whoever did it. */
@@ -296,6 +359,7 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
       // These finish by asking the save themselves -- a flag, or a count in
       // the bag -- so their word is the game's.
       case "catch": case "pickup": case "buy": case "use": case "fight": return !!(out && out.ok);
+      case "story": return goalOf(step.goal).done(state) && !state.inBattle && !!(out && out.ok);
       default: return false;
     }
   };
@@ -349,6 +413,14 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
       const step = steps[at];
       if (!current) {
         if (!party || party.some((m) => !m.record)) return { keys: 0 };
+        if (toughen) {
+          toughen = false;
+          const slot = strongest(party);
+          const level = Math.min(100, party[slot].level + 2);
+          notes.push(`It kept losing, so ${party[slot].name} trained to level ${level} first`);
+          current = { toughening: true, run: runner({ slot, stopAtLevel: level, fleeBelowHp: 0.3, stopBelowHp: 0.12, attempt: 0 }, route, world) };
+          return { keys: 0 };
+        }
         // Start from the overworld with the controls free, so that the mark
         // is a place worth coming back to.
         if (!state.inBattle && (state.fieldLocked === true || (state.screen !== undefined && state.screen !== "overworld")) && steady < 900) {
@@ -368,6 +440,15 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
       if (!out.done) { last = out; return { keys: out.keys }; }
 
       const result = current.trip ? out.result || {} : out;
+      if (current.toughening) {
+        // Whatever came of the training, back to the one who won.
+        bank();
+        current = null;
+        attempt = 0;
+        losses = 0;
+        idle = 37;
+        return { keys: 0 };
+      }
       const good = went(step, state, result);
       bank();
       const broken = damage(before, party, notes);
@@ -380,6 +461,8 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
         finishedSteps.push(step);
         if (result.reason) told.push(result.reason);
         attempt = 0;
+        losses = 0;
+        toughened = 0;
         at += 1;
         want = null;
         if (at >= steps.length) {
@@ -396,6 +479,17 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
       // here, nobody left standing, no way to walk there.
       if (!broken && !lost && (result.final || result.unreachable)) {
         return over({ reason: why, failed: at });
+      }
+      // Twice is not bad luck. Going again as they are is what anybody would
+      // stop doing, so a couple of levels first -- and only so often, because
+      // some people cannot be beaten this week.
+      if (lost) losses += 1;
+      if (losses >= 2 && toughened < 3 && party && party.length) {
+        toughened += 1;
+        toughen = true;
+        stops.push(why);
+        idle = 37;
+        return { keys: 0 };
       }
       if (attempt >= tries) return over({ reason: why, failed: at, exhausted: true });
       attempt += 1;

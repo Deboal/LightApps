@@ -94,6 +94,8 @@ const WANTED = {
   Task_HandleChooseMonInput: "the party screen is waiting for a choice",
   Task_HandleReplaceMoveYesNoInput: "delete a move to make room? -- the third copy of that question, outside battle",
   Task_HandleStopLearningMoveYesNoInput: "stop trying to learn it?",
+  Task_YesNoMenu_HandleInput: "somebody in the field asked yes or no",
+  Task_MultichoiceMenu_HandleInput: "somebody in the field offered a list, such as an elevator's floors",
   // Which screen is up, by the function drawing it.
   CB2_Overworld: "walking around",
   BattleMainCB2: "in a battle",
@@ -111,6 +113,7 @@ const CODE = new Set([
   "CB2_UpdatePartyMenu", "CB2_BagMenuRun", "CB2_BuyMenu",
   "Task_ShopMenu", "Task_BuyMenu", "Task_BuyHowManyDialogueHandleInput", "Task_HandleChooseMonInput",
   "Task_HandleReplaceMoveYesNoInput", "Task_HandleStopLearningMoveYesNoInput",
+  "Task_YesNoMenu_HandleInput", "Task_MultichoiceMenu_HandleInput",
 ]);
 
 /** ROM data rather than code: differs per build like code does, but nothing

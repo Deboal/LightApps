@@ -66,3 +66,6 @@ no ROM. The longest live check is a whole badge from a mid-game save:
 ```sh
 GBA_ROM=... GBA_SAV=... node apps/gba/checks/plan-live-checks.mjs '[{"do":"fight","trainer":"ERIKA"}]' 60
 ```
+
+`story-checks.mjs` covers what comes before what, the doors, lifts, spinners and
+item balls, over the real map data and with no ROM.

@@ -6,7 +6,7 @@ import * as game from "./game.js";
 import * as cloud from "./cloud.js";
 import { makeStates } from "./states.js";
 import { BTN, DPAD } from "./buttons.js";
-import { planRunner, problemsWith, stepText } from "./plan.js";
+import { planRunner, prepare, problemsWith, stepText } from "./plan.js";
 import { situation } from "./situation.js";
 import { loadWorld } from "./world.js";
 import * as route from "./route.js";
@@ -1063,7 +1063,7 @@ function doing(auto) {
   if (auto.mode === "journey") {
     if (auto.trip === "travel") return "walking to the grass";
     if (auto.trip === "order" || auto.trip === "lead") return "changing the party order";
-    const errand = { go: "walking there", pickup: "going to pick something up", buy: "going shopping", use: "using something from the bag", fight: "going to find them" }[auto.trip];
+    const errand = { go: "walking there", pickup: "going to pick something up", buy: "going shopping", use: "using something from the bag", fight: "going to find them", story: "getting on with the story" }[auto.trip];
     if (errand) return errand;
     return `going to a Pokémon Center${auto.healBecause ? ` — ${auto.healBecause}` : ""}`;
   }
@@ -1120,7 +1120,7 @@ function AutoPanel({ party, atlas, guide, observe, auto, route: healRoute, recor
       // Everything about this save that could change the plan, read off the
       // cartridge rather than left to what the model remembers of the games.
       const state = observe();
-      const made = await autopilot.compile(said, situation(state, atlas, guide));
+      const made = prepare(await autopilot.compile(said, situation(state, atlas, guide)), { state, world: atlas, atlas: guide });
       const wrong = made.steps && made.steps.length ? problemsWith(made, { party: state.party, world: atlas, atlas: guide }) : [];
       if (wrong.length) throw new Error(`That came back as a plan that cannot work: ${wrong.join("; ")}. Try saying it another way.`);
       made.labels = (made.steps || []).map((step) => stepText(step, state.party));
@@ -1143,8 +1143,8 @@ function AutoPanel({ party, atlas, guide, observe, auto, route: healRoute, recor
         <h2 style={{ margin: "0 0 4px", fontSize: 18 }}>Play it for me</h2>
         <p style={{ color: "var(--dim)", fontSize: 13, margin: "0 0 16px", lineHeight: 1.5 }}>
           Say what you want done, in your own words. It can walk places, heal,
-          train, catch, pick things up, shop, use items and take on trainers,
-          Gym Leaders included. You see the plan before anything moves, and
+          train, catch, pick things up, shop, use items, take on trainers and
+          Gym Leaders, and do some of the story. You see the plan before anything moves, and
           touching the controls takes the game straight back.
         </p>
 
@@ -2155,8 +2155,11 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
   // `again` is set when this plan replaces one that got stuck, and carries
   // over what the player should still be told about the first.
   const startAuto = useCallback(
-    (plan, again = null) => {
-      const party = game.partyOf(game.ewram(core), code);
+    (given, again = null) => {
+      const state = game.readState(core, code);
+      const { party } = state;
+      // A plan off the map, or one being resumed, has not been through this.
+      const plan = prepare(given, { state, world: atlasRef.current, atlas: guideRef.current });
       // The save state a step can be put back to. One is enough: a finished
       // step is never undone.
       let mark = null;
@@ -2229,7 +2232,7 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
       };
       try {
         const state = game.readState(core, last.code);
-        const plan = await autopilot.compile(last.asked, situation(state, last.atlas, guideRef.current), failed);
+        const plan = prepare(await autopilot.compile(last.asked, situation(state, last.atlas, guideRef.current), failed), { state, world: last.atlas, atlas: guideRef.current });
         if (autoRef.current !== last) return true; // taken back while asking
         const wrong = plan.steps && plan.steps.length ? problemsWith(plan, { party: state.party, world: last.atlas, atlas: guideRef.current }) : ["no way round it"];
         if (wrong.length) { stopAuto(plan.cannot ? `${out.reason} ${plan.cannot}` : out.reason); return true; }
@@ -3257,7 +3260,7 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
           busy={!!(auto && auto.running) || !!link}
           onAct={(step, summary) => {
             setMapOpen(false);
-            startAuto({ name: step.do === "fight" ? step.trainer : step.item || "Pick up", summary, steps: [{ slot: null, species: null, level: null, ...step }] });
+            startAuto({ name: step.goal || step.trainer || step.item || "Pick up", summary, steps: [{ slot: null, species: null, level: null, ...step }] });
           }}
           onGo={(place) => {
             setMapOpen(false);

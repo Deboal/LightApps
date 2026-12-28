@@ -126,7 +126,9 @@ export function atlas(data) {
           if (pass.cut) continue;
           const knows = (state.party || []).some((p) => p.record && p.record.moves.some((v) => v.id === CUT));
           out.push({ what: "tree", map: m.name, index, x, y, needs: [knows ? null : "a Pokémon that knows CUT", state.badges & 2 ? null : "the Cascade Badge"].filter(Boolean) });
-        } else if (what === "snorlax") out.push({ what: "a sleeping SNORLAX", map: m.name, index, x, y, needs: ["the POKé FLUTE"] });
+        } else if (what === "snorlax") {
+          if (!pass.moved.has(`${m.g}/${m.n}:${x},${y}`)) out.push({ what: "a sleeping SNORLAX", map: m.name, index, x, y, needs: ["the POKé FLUTE"], story: m.name === "Route12" ? "SNORLAX" : null });
+        }
         else if (what === "rock") out.push({ what: "a cracked rock", map: m.name, index, x, y, needs: ["ROCK SMASH and the Marsh Badge"] });
         else if (what === "boulder") out.push({ what: "a boulder", map: m.name, index, x, y, needs: ["STRENGTH and the Rainbow Badge"] });
       }
@@ -136,7 +138,7 @@ export function atlas(data) {
       const m = world.meta.maps[gate.index];
       // Shut is only in the way if the player can get to the outside of it.
       const near = world.meta.maps.some((o, i) => reached.any(i) && o.w.some(([x, y, to]) => to === gate.index && touch(i, x, y)));
-      if (near) out.push({ what: gate.what, map: m.name, index: gate.index, needs: gate.needs });
+      if (near) out.push({ what: gate.what, map: m.name, index: gate.index, needs: gate.needs, story: gate.story });
     }
     return out;
   };

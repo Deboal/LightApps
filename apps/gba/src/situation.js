@@ -12,6 +12,7 @@ import { moveName } from "./moves.js";
 import { SPECIES } from "./wild.js";
 import { BADGES } from "./atlas.js";
 import { useOf } from "./actions.js";
+import { STORY, openings } from "./story.js";
 
 const team = (t) => t.party.map(([s, l]) => `${SPECIES[s]} L${l}`).join(", ");
 
@@ -21,6 +22,7 @@ function surroundings(state, world, guide) {
   const survey = guide && world ? guide.survey(state, world) : null;
   if (!survey) return {};
   const near = survey.found.filter((t) => t.status === "open" && t.steps >= 0).sort((a, b) => a.steps - b.steps);
+  const opens = openings(world, state);
   const price = (i) => guide.data.items[i][1];
   return {
     money: state.bag ? state.bag.money : null,
@@ -33,8 +35,12 @@ function surroundings(state, world, guide) {
       .map((t) => ({ name: `${t.kindName} ${t.name}`, place: t.map, steps: t.steps, team: team(t) })),
     badges: BADGES.map((b, i) => {
       const t = survey.found.find((f) => f.kind === "trainer" && f.name === b.leader && /_Gym$/.test(f.map));
-      return { name: b.name, leader: b.leader, from: b.from, have: !!(state.badges & (1 << i)), reachable: !!t && t.status === "open" && t.steps >= 0, team: t ? team(t) : "" };
+      const can = !!t && t.status === "open" && t.steps >= 0;
+      const have = !!(state.badges & (1 << i));
+      const first = have || can || !t ? [] : opens(t.index);
+      return { name: b.name, leader: b.leader, from: b.from, have, reachable: can, after: first ? first.map((g) => g.text) : null, team: t ? team(t) : "" };
     }),
+    story: STORY.map((g) => ({ goal: g.id, what: g.text, why: g.why, done: g.done(state) })),
     blocks: [...new Set(survey.blocks.map((b) => `${b.what} at ${b.map} needs ${b.needs.join(" and ")}`))].slice(0, 12),
   };
 }

@@ -77,6 +77,8 @@ const LAYOUT = {
     chooseMon: SYMBOLS.Task_HandleChooseMonInput,
     forgetMove: SYMBOLS.Task_HandleReplaceMoveYesNoInput,
     stopLearning: SYMBOLS.Task_HandleStopLearningMoveYesNoInput,
+    yesNo: SYMBOLS.Task_YesNoMenu_HandleInput,
+    choose: SYMBOLS.Task_MultichoiceMenu_HandleInput,
   },
   screens: {
     overworld: SYMBOLS.CB2_Overworld,
@@ -113,6 +115,10 @@ const IN_BATTLE = 1 << 1;
 
 /** `BATTLE_TYPE_TRAINER`, from the game's own constants. */
 const BATTLE_TYPE_TRAINER = 1 << 3;
+/** The ghosts of the Pokémon Tower, and the bit that says the SILPH SCOPE
+ *  has shown what one is. */
+const BATTLE_TYPE_GHOST = 1 << 15;
+const BATTLE_TYPE_UNVEILED = 1 << 13;
 
 /** One party slot: eighty bytes of box data, then the fields that only a
  *  Pokémon in a party has. */
@@ -285,6 +291,11 @@ export function battleMenuOf(iwram, ewram, code) {
      *  reported that the battle had stopped responding. The battle was
      *  responding perfectly. */
     trainer: (at32(map.battleType) & BATTLE_TYPE_TRAINER) !== 0,
+    /** "hidden" is a ghost nobody can hit, and running is all there is.
+     *  "shown" is the one that blocks the stairs, and running from it only
+     *  puts you back in front of it. */
+    ghost: (at32(map.battleType) & BATTLE_TYPE_GHOST) === 0 ? null
+      : (at32(map.battleType) & BATTLE_TYPE_UNVEILED) ? "shown" : "hidden",
   };
 }
 
@@ -699,6 +710,7 @@ export function bagOf(iwram, ewram, code) {
   return {
     balls: pocket(POCKETS.balls),
     items: pocket(POCKETS.items),
+    keys: pocket(POCKETS.key),
     money: (word(ewram, one + MONEY) ^ key) >>> 0,
     /** 0 items, 1 key items, 2 balls. */
     pocket: open,
@@ -729,6 +741,15 @@ const FLAG_GOT_TEA = 0x2a6;
 /** Set once the S.S. Anne has left Vermilion, which it does for good. */
 const FLAG_SHIP_GONE = 0x087;
 const FLAGS = 0xee0;
+const FLAG_BYTES = 0x120;
+
+/** Every story flag, copied out, or null when the save is not readable. */
+function flagsOf(iwram, ewram, code) {
+  const map = KNOWN[code];
+  if (!map || !iwram || !ewram) return null;
+  const at = word(iwram, map.saveBlock - IWRAM_BASE) - EWRAM_BASE;
+  return at > 0 && at + FLAGS + FLAG_BYTES < ewram.length ? ewram.slice(at + FLAGS, at + FLAGS + FLAG_BYTES) : null;
+}
 
 /** One of the game's story flags, or null when the save is not readable. */
 export function flagOf(iwram, ewram, code, flag) {
@@ -748,7 +769,12 @@ export function flagOf(iwram, ewram, code, flag) {
 export function readState(core, code) {
   const e = ewram(core);
   const i = iwram(core);
-  const flag = (id) => flagOf(i, e, code, id) === true;
+  // Copied, not looked up later. A view over the machine goes dead when its
+  // memory grows, which taking a save state can make it do, and a dead view
+  // answers "not set" to everything.
+  const flags = flagsOf(i, e, code);
+  const flag = (id) => !!flags && ((flags[id >> 3] >> (id & 7)) & 1) === 1;
+  const bag = bagOf(i, e, code);
   let badges = 0;
   for (let b = 0; b < 8; b++) if (flag(FLAG_BADGES + b)) badges |= 1 << b;
   return {
@@ -764,10 +790,12 @@ export function readState(core, code) {
     sailed: flag(FLAG_SHIP_GONE),
     /** A bit a badge, Boulder first. */
     badges,
-    /** Any story flag. Good for this frame only: it reads live memory. */
+    /** Any story flag, as it stood when this was read. */
     flag,
     fight: fightOf(e, code),
-    bag: bagOf(i, e, code),
+    bag,
+    /** Whether something is in the bag, in any pocket that can be read. */
+    has: (id) => !!bag && [...bag.items, ...bag.balls, ...bag.keys].some((t) => t.id === id),
     waiting: waitingOf(i, code),
     objects: objectsOf(e, code),
     startMenu: startMenuOf(e, code),

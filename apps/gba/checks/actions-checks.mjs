@@ -8,11 +8,12 @@ import { readFileSync } from "node:fs";
 import { atlas } from "../src/atlas.js";
 import { world } from "../src/world.js";
 import { itemOf, countOf, useOf } from "../src/actions.js";
-import { champion, pickFor, rate } from "../src/matchup.js";
+import { champion, pickFor, rate, strongest } from "../src/matchup.js";
 import { movePicker } from "../src/policy.js";
 import { planRunner, problemsWith, stepText } from "../src/plan.js";
 import { throughBattle } from "../src/journey.js";
 import { drive } from "../src/drive.js";
+import { cureFor, medic, potionFor } from "../src/medicine.js";
 import { MOVES } from "../src/moves.js";
 import { speciesOf } from "../src/wild.js";
 
@@ -48,6 +49,14 @@ const misty = [[speciesOf("STARYU"), 18], [speciesOf("STARMIE"), 21]];
 check("CHARIZARD is sent to Erika", champion([pika, small, zard], erika) === 2);
 check("and PIKACHU to Misty", champion([zard, small, pika], misty) === 2);
 check("level counts for more than type when the gap is wide", rate(zard, { species: speciesOf("RATTATA"), level: 5 }) > rate(small, { species: speciesOf("RATTATA"), level: 5 }));
+{
+  // Off a real save. The better move belongs to the one who cannot stay up.
+  const koga = [[speciesOf("KOFFING"), 37], [speciesOf("MUK"), 39], [speciesOf("KOFFING"), 37], [speciesOf("WEEZING"), 43]];
+  const big = { ...mon("CHARIZARD", 46, ["WING ATTACK", "EMBER"]), hp: 141, maxHp: 141, stats: [141, 100, 96, 117, 125, 94] };
+  const quick = { ...mon("PIKACHU", 36, ["THUNDERBOLT"]), hp: 77, maxHp: 77, stats: [77, 53, 31, 80, 49, 34] };
+  check("a better move does not outweigh half the HP and ten levels", champion([quick, big], koga) === 1);
+  check("the strongest does the walking", strongest([quick, big]) === 1 && strongest([quick, { ...big, fainted: true }]) === 0);
+}
 check("nobody fainted is sent in", pickFor([{ ...zard, fainted: true }, small], { species: speciesOf("ODDISH"), level: 20 }) === 1);
 check("and with nobody left it says so", pickFor([{ ...zard, fainted: true }], null) === -1);
 
@@ -102,6 +111,51 @@ const down = party.map((m) => ({ ...m, hp: 0, fainted: true }));
   check("one out of reach is said to be", /no way to walk to SABRINA/.test(run({ do: "fight", trainer: "SABRINA" })));
   for (const t of A.on(...Object.values((() => { const m = W.meta.maps.find((o) => o.name === "VermilionCity_Gym"); return { g: m.g, n: m.n }; })()))) if (t.kind === "trainer") t.flags.forEach((f) => flags.add(f));
   check("one already beaten is not gone to fight again", /already been beaten/.test(run({ do: "fight", trainer: "LT. SURGE" }) || ""), run({ do: "fight", trainer: "LT. SURGE" }));
+}
+
+// -- a potion, when it would change something
+{
+  const hurt = { hp: 20, maxHp: 150, fainted: false };
+  const bag = (...items) => ({ items: items.map(([id, count]) => ({ id, count })), balls: [] });
+  check("a POTION worth less than the next hit is kept", potionFor(bag([13, 5]), hurt, 40) === 0);
+  check("one that brings them back is given", potionFor(bag([13, 5], [21, 1]), hurt, 40) === 21);
+  check("the least that will do is", potionFor(bag([20, 1], [21, 1]), { hp: 20, maxHp: 90 }, 30) === 21);
+  check("and not to somebody who has fainted", potionFor(bag([21, 1]), { ...hurt, fainted: true }, 10) === 0);
+
+  const well = { hp: 140, maxHp: 150 };
+  check("TOXIC is cured at once, and with an ANTIDOTE before a FULL HEAL", cureFor(bag([23, 1], [14, 2]), well, 0x180) === 14);
+  check("sleep is woken from", cureFor(bag([17, 1]), hurt, 3) === 17);
+  check("plain poison is lived with once it is nearly over", cureFor(bag([14, 1]), well, 8) === 14 && cureFor(bag([14, 1]), hurt, 8) === 0);
+  check("nothing is given for nothing, or for what there is no cure to hand for", cureFor(bag([14, 1]), well, 0) === 0 && cureFor(bag([14, 1]), well, 0x40) === 0);
+
+  const big = { ...mon("CHARIZARD", 46, ["WING ATTACK"]), hp: 20, maxHp: 150 };
+  const little = { ...mon("CLEFAIRY", 15, ["POUND"]), hp: 5, maxHp: 50 };
+  const facing = (active, over = {}) => ({
+    party: [big, little], bag: bag([21, 1]), screen: "battle", fight: { foe: { species: 110 } },
+    battle: { menu: "action", action: 0, active, trainer: true, ...over },
+  });
+  const goes = (state) => { const m = medic(); return m.keys(state, 0) !== null; };
+  check("it is given in a battle with a trainer", goes(facing(0)));
+  check("not to one sent in to be knocked out", !goes(facing(1)));
+  check("and not against a wild one", !goes(facing(0, { trainer: false })));
+}
+
+// -- losing twice is a reason to train
+{
+  const lead = { ...mon("CHARIZARD", 48, ["WING ATTACK"]), hp: 150, maxHp: 150 };
+  const io = { rewinds: 0, mark() {}, rewind() { this.rewinds++; } };
+  const run = planRunner({ steps: [{ do: "fight", trainer: "KOGA" }] }, { world: W, atlas: A, io });
+  const gym = W.meta.maps.find((m) => m.name === "FuchsiaCity_Gym");
+  const base = { party: [lead], inBattle: false, screen: "overworld", fieldLocked: false, objects: [], menu: {}, waiting: {}, bag: { items: [], balls: [], money: 0 },
+    flag: () => false, has: () => false, badges: 7, code: "BPRE", position: { x: 7, y: 14, map: { mapGroup: gym.g, mapNum: gym.n } } };
+  const beaten = { ...base, inBattle: true, party: [{ ...lead, hp: 0, fainted: true }], battle: { menu: null, active: 0, trainer: true }, fight: {} };
+  let training = false;
+  for (let i = 0; i < 6000 && !training; i++) {
+    // Every approach meets a battle that is already lost.
+    run.step({ ...(i % 700 > 300 ? beaten : base), frame: i });
+    training = run.notes.some((n) => /trained to level 50/.test(n));
+  }
+  check("losing twice sends it to train, after being put back both times", training && io.rewinds === 2, `${io.rewinds} rewinds`);
 }
 
 console.log(failures ? `\n${failures} failed` : "\nall good");
