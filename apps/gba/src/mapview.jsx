@@ -206,7 +206,7 @@ function Blocks({ blocks }) {
   );
 }
 
-export function MapPanel({ world, atlas, observe, busy, onGo, onClose }) {
+export function MapPanel({ world, atlas, observe, busy, onGo, onAct, onClose }) {
   const [tab, setTab] = useState("here");
   const [state, setState] = useState(null);
   const [survey, setSurvey] = useState(null);
@@ -260,6 +260,19 @@ export function MapPanel({ world, atlas, observe, busy, onGo, onClose }) {
         <div aria-live="polite" style={{ ...panel, padding: 10, marginBottom: 8, ...small }}>
           <span aria-hidden style={{ color: MARK[picked.kind][0] }}>{MARK[picked.kind][1]}</span> {describe(picked, atlas)}
           <span style={dim}> · {picked.steps >= 0 ? `${picked.steps} steps away` : "out of reach for now"}</span>
+          {picked.buried && <div style={dim}>Buried: only the Itemfinder turns it up.</div>}
+          {picked.steps >= 0 && !picked.buried && (picked.kind === "item" || picked.kind === "hidden") && (
+            <Button tone="accent" disabled={busy} style={{ width: "100%", marginTop: 8 }}
+              onClick={() => onAct({ do: "pickup", item: atlas.itemName(picked.item) || null, place: picked.map, count: 1, x: picked.x, y: picked.y }, "Walks over and picks it up.")}>
+              {busy ? "Already playing" : "Get it for me"}
+            </Button>
+          )}
+          {picked.steps >= 0 && picked.kind === "trainer" && (
+            <Button tone="accent" disabled={busy} style={{ width: "100%", marginTop: 8 }}
+              onClick={() => onAct({ do: "fight", trainer: `${picked.kindName} ${picked.name}`.trim(), place: picked.map, x: picked.x, y: picked.y }, "Heals first if it needs to, leads with whoever suits, and goes back to before the battle if it loses.")}>
+              {busy ? "Already playing" : `Fight ${picked.name} for me`}
+            </Button>
+          )}
         </div>
       )}
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 4 }}>
@@ -270,8 +283,8 @@ export function MapPanel({ world, atlas, observe, busy, onGo, onClose }) {
           </Button>
         )}
       </div>
-      <List key={index} title="Still to do here" rows={on} atlas={atlas} empty="Nothing left here." onPick={tab === "here" ? setPicked : null} />
-      {tab === "here" && <List title="Nearest things to pick up" rows={loot} atlas={atlas} showMap empty="Nothing left in reach." />}
+      <List key={index} title="Still to do here" rows={on} atlas={atlas} empty="Nothing left here." onPick={setPicked} />
+      {tab === "here" && <List title="Nearest things to pick up" rows={loot} atlas={atlas} showMap empty="Nothing left in reach." onPick={setPicked} />}
       <Blocks blocks={survey.blocks} />
       <p style={{ ...small, ...dim, margin: "14px 0 0" }}>
         {done} trainers beaten so far. {survey.pass.cut ? "Somebody in your party can cut trees, so trees count as passable." : ""}

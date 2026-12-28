@@ -139,8 +139,9 @@ if the fix had never shipped.
 
 ## Plans: how a sentence becomes play
 
-`gba-policy` turns a sentence into a list of steps from six verbs -- go, heal,
-lead, train, evs, catch -- plus `cannot`, for the part it will not do. `plan.js`
+`gba-policy` turns a sentence into a list of steps from ten verbs -- go, heal,
+lead, train, evs, catch, pickup, buy, use, fight -- plus `cannot`, for the part
+it will not do. `plan.js`
 carries the list out. The order for adding a verb is fixed: teach `plan.js` to
 do it *and to check it happened* (`went`), then `problemsWith`, then the
 function's schema and prompt. The other way round and the model asks for
@@ -175,7 +176,8 @@ it lights up is the route search itself, so it cannot promise somewhere the
 autoplayer cannot go.
 
 - What a player can get past is `access(world, state)` in `journey.js`: closed
-  story gates and whether trees can be cut. Pass it to every route question.
+  story gates (the `GATES` table, each with the flag that opens it and what it
+  wants) and whether trees can be cut. Pass it to every route question.
   A new ability belongs there and nowhere else.
 - `evs.js` has the effort and IV arithmetic, checked against stats read off a
   real cartridge. The game banks effort after a battle and adds it to the
@@ -183,6 +185,22 @@ autoplayer cannot go.
   right.
 - A place is ranked by whether the Pokémon would win there as well as by what
   it gives, and two knockouts in one place is a reason to leave it.
+
+## Doing things to the world
+
+`actions.js` picks up, shops, uses items and takes on trainers. The rules, each
+from a run that broke:
+
+- **Ask what is waiting, not what is on screen.** A shop is a menu, a list, a
+  number and a question on one screen; `waitingOf` names the task that wants
+  input. A menu can be waiting while it is still fading in and drop what is
+  pressed at it, so press until the waiting changes.
+- **Finish by asking the save**: a flag, or a count in the bag. Never the text.
+- **A lost battle did not happen.** Losing is reported before the black-out and
+  the plan runner goes back to the mark. So is anything else marked `lost`.
+- **A move that cost no PP was refused.** DISABLE, TAUNT and TORMENT all put
+  the menu back; `movePicker` tries another rather than knowing their names.
+- Long walks are `goSafely`, which breaks off to a Centre when the lead is worn.
 
 ## Playing it headless
 

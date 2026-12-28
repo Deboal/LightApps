@@ -59,3 +59,10 @@ GBA_ROM=... GBA_SAV=... node apps/gba/checks/screens-browser-checks.mjs [party|m
 ```
 
 `atlas-checks.mjs` covers the world database and the effort arithmetic with no ROM.
+
+`actions-checks.mjs` covers item names, matchups, refused moves and losing with
+no ROM. The longest live check is a whole badge from a mid-game save:
+
+```sh
+GBA_ROM=... GBA_SAV=... node apps/gba/checks/plan-live-checks.mjs '[{"do":"fight","trainer":"ERIKA"}]' 60
+```

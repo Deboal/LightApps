@@ -315,9 +315,10 @@ const REAL = [
 // it is the shape everything downstream assumes -- an array for code, a number
 // for data -- and that the one address that was wrong is not in it.
 {
-  const code = ["HandleInputChooseAction", "HandleInputChooseMove", "WaitForMonSelection",
-    "Task_EvolutionScene", "CB2_Overworld", "BattleMainCB2", "CB2_EvolutionSceneUpdate",
-    "CB2_RunPokemonSummaryScreen", "CB2_UpdatePartyMenu", "CB2_BagMenuRun"];
+  // Anything given as a list differs per build, which only code does.
+  const code = Object.keys(SYMBOLS).filter((n) => Array.isArray(SYMBOLS[n]) && !/^BattleScript_/.test(n));
+  check("the functions this matches on are all there", ["HandleInputChooseAction", "WaitForMonSelection",
+    "CB2_Overworld", "CB2_BuyMenu", "Task_BuyMenu", "Task_HandleReplaceMoveYesNoInput"].every((n) => code.includes(n)));
   // Script bytes: per build like code, but data, so no Thumb bit to expect.
   const scripts = ["BattleScript_AskToLearnMove"];
   check(

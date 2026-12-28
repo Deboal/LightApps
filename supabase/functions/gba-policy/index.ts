@@ -120,7 +120,7 @@ condition unmistakable. If you are sending them somewhere, say where.`;
 // one has only the things the runtime can do and prove it did, and `cannot`.
 
 const Step = z.object({
-  do: z.enum(["go", "heal", "lead", "train", "evs", "catch"]).describe("Which kind of step this is."),
+  do: z.enum(["go", "heal", "lead", "train", "evs", "catch", "pickup", "buy", "use", "fight"]).describe("Which kind of step this is."),
   slot: z
     .number()
     .int()
@@ -128,7 +128,9 @@ const Step = z.object({
     .describe(
       "train, evs and lead: which party member, as its number in the party list. Always " +
         "the number it has now, even if earlier steps reorder the party. Null for " +
-        "other steps, and null for a Pokemon an earlier step catches."
+        "a Pokemon an earlier step catches. use: who to use the item on, if it is used on " +
+        "somebody. fight: who to lead with, or null to let the program choose, which it does " +
+        "well. Null for other steps."
     ),
   species: z
     .string()
@@ -143,7 +145,8 @@ const Step = z.object({
     .describe(
       "go: where, copied exactly from one of the lists. train, evs and catch: a name copied " +
         "exactly from the wild Pokemon list, or null to let the runtime pick the nearest " +
-        "suitable one. Null for other steps."
+        "suitable one. pickup: null for the nearest, or a place to clear of everything lying " +
+        "there. fight: only to tell apart trainers of the same name. Null for other steps."
     ),
   level: z
     .number()
@@ -157,6 +160,16 @@ const Step = z.object({
     .enum(["hp", "atk", "def", "spe", "spa", "spd"])
     .nullable()
     .describe("evs: which stat. spe is Speed, spa Special Attack, spd Special Defense. Null otherwise."),
+  item: z
+    .string()
+    .nullable()
+    .describe("buy, use and pickup: the item, named as in the lists. pickup: null for any item. Null otherwise."),
+  trainer: z.string().nullable().describe("fight: who, named as in the lists, e.g. ERIKA. Null otherwise."),
+  count: z
+    .number()
+    .int()
+    .nullable()
+    .describe("buy, use and pickup: how many, 1 to 99. Null means one, or everything there for a pickup with a place."),
 });
 
 const Plan = z.object({
@@ -179,17 +192,21 @@ const Plan = z.object({
 
 const PLAN_SYSTEM = `You turn a player's request into a short list of steps that a program carries out in their game of Pokemon FireRed or LeafGreen while they are away.
 
-The program can do exactly six things:
+The program can do exactly these things:
 - go: walk to a named place, fighting or running from what it meets. It cuts down trees on the way when the party can, and the lists below already allow for that.
 - heal: walk to the nearest Pokemon Center and heal everyone.
 - lead: put a party member first.
 - train: put a party member first and fight wild Pokemon until it reaches a level. It travels to the grass, heals when it needs to and returns, all without separate steps.
 - evs: raise one stat's effort values (EVs) by fighting only wild Pokemon that give them. It travels and heals by itself too. One stat a step.
 - catch: walk to where a species lives and throw balls until one is caught. It travels and heals by itself too.
+- pickup: walk to an item on the ground or a hidden one and pick it up, or several.
+- buy: walk to the nearest shop that sells something and buy it.
+- use: use an item from the bag. Only the ones marked usable, and shop medicines, vitamins, Repels, Rare Candies and evolution stones.
+- fight: walk to a trainer who has not been beaten, Gym Leaders included, and beat them. It heals first, leads with whoever suits, heals on the way when worn down, and if it loses the game is put back to before the battle.
 
-It cannot do anything else. It cannot buy or use items, teach moves, use Surf, Strength, Flash or any other field move, pick up items, battle a chosen trainer or Gym, talk to people, trade, evolve something on request, or get anything out of the PC.
+It cannot do anything else. It cannot give a Pokemon something to hold, teach a TM, sell, use Surf, Strength, Fly or any other field move but Cut, talk to people for the story, solve a puzzle, trade, or get anything out of the PC.
 
-Use the fewest steps that do what was asked. Do not add a go, heal or lead before a train or catch, since those already include it, unless the player asked for it.
+Use the fewest steps that do what was asked. Do not add a go, heal or lead before a train, catch, pickup, buy or fight, since those already include it, unless the player asked for it.
 
 The lists you are given are read from this save and are complete: a place that is not in them cannot be walked to right now, whatever you know about the game. If a species is not listed as living anywhere, it cannot be caught now.
 
@@ -198,6 +215,10 @@ A Pokemon caught while the party has six goes to the PC, where the program canno
 When training, prefer a place whose wild Pokemon are near or a little below the trainee's level and which it matches up well against, with a Pokemon Center not far off. If the player gave no level, use five above its current one.
 
 EVs: a Pokemon can hold 510 in all and 252 is a full stat. Nothing takes them back, so do not plan more than it has left. When asked to train EVs without a stat, choose the one or two that suit its species and moves. IVs are fixed at birth: if asked to raise them, say so in cannot.
+
+Badges: getting one means a fight step with its Gym Leader. "The next badge" is the first Leader listed as not beaten and reachable. If the party would struggle, say by level and type, put a train step before it for the Pokemon that will do the work, to a level a little above the Leader's highest. If no unbeaten Leader is reachable, say in cannot what is in the way, using the list of what blocks the player.
+
+Money is limited: do not plan to spend more than there is.
 
 If only part of the request can be done, plan that part and use cannot for the rest. If the request is not something for this program at all, return no steps and say why in cannot. Never stretch a request into something it did not ask for.`;
 
@@ -236,6 +257,19 @@ function describe(body: Record<string, unknown>): string {
       "",
       `Every place that can be walked to: ${maps.join(", ")}`
     );
+    const badges = list(body.badges, 8);
+    if (badges.length) {
+      lines.push("", "Badges:", ...badges.map((b) =>
+        `- ${text(b.name)}, from ${text(b.from)}: ` +
+        (b.have ? "have it" : `not yet. ${b.reachable ? "Reachable now" : "Not reachable now"}. ${text(b.leader)} has ${text(b.team, 200)}`)));
+    }
+    const lined = (title: string, rows: string[]) => { if (rows.length) lines.push("", title, ...rows); };
+    lined(`In the bag, with ${Number(body.money ?? 0)} money:`, list(body.bag, 45).map((i) => `- ${text(i.name)} x${Number(i.count)}${i.usable ? " (usable)" : ""}`));
+    lined("Items lying about or hidden that can be reached, nearest first:", list(body.pickups, 25).map((i) => `- ${text(i.name)}, ${text(i.place)} (${Number(i.steps)} steps)`));
+    lined("Shops that can be reached, nearest first, with prices:", list(body.shops, 8).map((s) =>
+      `- ${text(s.place)} (${Number(s.steps)} steps): ${(Array.isArray(s.sells) ? s.sells.slice(0, 20) : []).map((x) => text(x)).join(", ")}`));
+    lined("Trainers not yet beaten who can be reached, nearest first:", list(body.trainers, 25).map((t) => `- ${text(t.name)}, ${text(t.place)} (${Number(t.steps)} steps): ${text(t.team, 160)}`));
+    lined("What blocks the player from going further:", (Array.isArray(body.blocks) ? body.blocks.slice(0, 12) : []).map((b) => `- ${text(b, 160)}`));
   } else {
     lines.push("The maps for this game are not known, so go, heal and catch are not available.");
   }

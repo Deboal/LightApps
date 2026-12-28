@@ -40,6 +40,14 @@ export const SYMBOLS = {
   gEnemyParty: 0x0202402c,
   /** the six hundred bytes the whole policy is judged from */
   gPlayerParty: 0x02024284,
+  /** sixteen 0x24-byte records: where everything on screen is and which way it faces */
+  gObjectEvents: 0x02036e38,
+  /** how many of those there are */
+  sNumStartMenuItems: 0x020370f5,
+  /** which entry is where in the START menu, so BAG is found by name and SAVE is never counted past */
+  sStartMenuOrder: 0x020370f6,
+  /** the shop list: row at +0xc and scroll at +0xe */
+  sShopData: 0x02039934,
   /** which pocket is open and where its cursor is */
   gBagMenuState: 0x0203acfc,
   /** the generic menu cursor: position at +2, last valid index at +4. Every list menu in the field uses it, so nothing has to count its own presses */
@@ -72,6 +80,14 @@ export const SYMBOLS = {
   WaitForMonSelection: [0x08030685, 0x08030699],
   /** walking around */
   CB2_Overworld: [0x080565b5, 0x080565c9],
+  /** BUY / SELL / SEE YA */
+  Task_ShopMenu: [0x0809ac11, 0x0809ac25],
+  /** the shop's list */
+  CB2_BuyMenu: [0x0809ade5, 0x0809adf9],
+  /** the shop's list is waiting for a choice */
+  Task_BuyMenu: [0x0809bbc1, 0x0809bbd5],
+  /** how many? */
+  Task_BuyHowManyDialogueHandleInput: [0x0809bd8d, 0x0809bda1],
   /** evolving */
   CB2_EvolutionSceneUpdate: [0x080ce711, 0x080ce725],
   /** the evolution scene's task */
@@ -80,6 +96,12 @@ export const SYMBOLS = {
   CB2_BagMenuRun: [0x08107ee1, 0x08107f59],
   /** the party screen */
   CB2_UpdatePartyMenu: [0x0811eba1, 0x0811ec19],
+  /** the party screen is waiting for a choice */
+  Task_HandleChooseMonInput: [0x0811fb29, 0x0811fba1],
+  /** delete a move to make room? -- the third copy of that question, outside battle */
+  Task_HandleReplaceMoveYesNoInput: [0x08125dbd, 0x08125e35],
+  /** stop trying to learn it? */
+  Task_HandleStopLearningMoveYesNoInput: [0x08126171, 0x081261e9],
   /** a summary, or the 'forget which move?' picker */
   CB2_RunPokemonSummaryScreen: [0x08137ee9, 0x08137f61],
   /** the script that asks. The questions sit at +0x11 and +0x20 */

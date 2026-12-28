@@ -15,7 +15,7 @@
 
 import { BTN, cursorStep } from "./buttons.js";
 import { hold, settle, tap, beat } from "./drive.js";
-import { bestMove, spent } from "./policy.js";
+import { movePicker, spent } from "./policy.js";
 import { MENU } from "./game.js";
 import { sameMon, slotOfMon } from "./recovery.js";
 import { learnKeys, sendOutKeys } from "./prompts.js";
@@ -64,9 +64,24 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
   let running = prefer === "run";
   let state = yield 0;
 
+  let down = 0;
+  let judged = false;
+  const picker = movePicker();
   for (let frame = 0; frame < limit; frame++) {
     if (!state || !state.inBattle) return { ok: true, frames: frame };
     const on = beat(frame);
+    // Everybody down, and for long enough to be sure of it. What happens next
+    // is a black-out, half the money and a walk back, so the caller is told
+    // now, while there is still something to be done about it.
+    const all = state.party || [];
+    down = all.length && all.every((m) => m.hp === 0) ? down + 1 : 0;
+    if (down > 60) return { ok: false, lost: true, reason: "everybody was knocked out" };
+    // Far beneath the one that is out, there is nothing in it but time.
+    if (!judged && state.battle && state.battle.menu === "action" && state.fight && state.fight.foe) {
+      judged = true;
+      const out = all[state.battle.active];
+      if (!state.battle.trainer && out && state.fight.foe.level + 12 < out.level) running = true;
+    }
     const answer = learnKeys(state, on);
     if (answer !== null) { state = yield answer; continue; }
     const battle = state.battle;
@@ -79,11 +94,11 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
     const party = state.party || [];
     const fighter = party[active] || party[0];
     const share = fighter && fighter.maxHp ? fighter.hp / fighter.maxHp : 1;
-    const want = fighter && bestMove(fighter, state.fight && state.fight.foe);
     // Out of PP is a reason to stop fighting; a record that did not decode
     // this frame is not. They look identical through `bestMove`, so the
     // difference has to be asked for.
     if (battle && battle.menu !== "action") asking = false;
+    if (!battle || battle.menu !== "move") picker.away();
     const flee = refusals < 3 && !battle?.trainer && (running || share < runBelow || (fighter && spent(fighter)));
 
     // No menu read means this build's battle addresses are unknown, and the
@@ -120,7 +135,9 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
         state = yield on ? BTN.B : 0;
         continue;
       }
-      const step = cursorStep(battle.cursor, want.index);
+      const want = picker.pick(fighter, state.fight && state.fight.foe);
+      const step = want ? cursorStep(battle.cursor, want.index) : 0;
+      if (on && !step && want) picker.took(want.index);
       state = yield on ? (step || BTN.A) : 0;
       continue;
     }
@@ -137,7 +154,7 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
  * Pokémon that will interrupt halfway. So the plan is a proposal: press
  * towards the next tile, and only advance when the player is actually on it.
  */
-export function* walkPath(tiles, { patience = PATIENCE, onStep = null, trees = [] } = {}) {
+export function* walkPath(tiles, { patience = PATIENCE, onStep = null, trees = [], careful = false } = {}) {
   let index = 0;
   let tries = 0;
   let held = 0;
@@ -151,6 +168,8 @@ export function* walkPath(tiles, { patience = PATIENCE, onStep = null, trees = [
       if (!out.ok) return out;
       tries = 0;
       state = yield 0;
+      // Back to whoever planned this, who can decide to see a nurse.
+      if (careful) return { ok: false, reason: "left the planned path", at: state && state.position, index };
       continue;
     }
     const here = state.position;
@@ -208,23 +227,40 @@ export function* walkPath(tiles, { patience = PATIENCE, onStep = null, trees = [
 
 const PRESS = [BTN.DOWN, BTN.UP, BTN.LEFT, BTN.RIGHT];
 
-/** The gates into Saffron City, whose guards turn everyone back until they
- *  have been given a drink. Nothing about them shows in the map. */
-const SAFFRON_GATES = [
-  "Route5_SouthEntrance", "Route6_NorthEntrance", "Route7_EastEntrance", "Route8_WestEntrance",
-];
+/**
+ * Doors the story keeps shut, which nothing in the map shows.
+ *
+ * Each is a map not to walk into until something has happened, what is
+ * standing in the way, and what it wants. All of them are read from the
+ * scripts that do the refusing. `open` is asked of the save.
+ */
+const TEA = { what: "a thirsty guard", needs: ["TEA, from an old woman in Celadon City"], open: (s) => s.tea };
+const GATES = {
+  Route5_SouthEntrance: TEA, Route6_NorthEntrance: TEA, Route7_EastEntrance: TEA, Route8_WestEntrance: TEA,
+  SSAnne_Exterior: { what: "an empty dock", needs: ["the S.S. Anne, which has sailed for good"], open: (s) => !s.sailed, gone: true },
+  ViridianCity_Gym: { what: "a locked Gym", needs: ["the other seven badges"], open: (s) => (s.badges & 0x7e) === 0x7e },
+  CinnabarIsland_Gym: { what: "a locked Gym", needs: ["the SECRET KEY, from the Pokémon Mansion"], open: (s) => !!s.flag && s.flag(FLAG_SECRET_KEY) },
+  SaffronCity_Gym: { what: "Team Rocket", needs: ["them driven out of Silph Co."], open: (s) => !!s.flag && s.flag(FLAG_ROCKETS_GONE) },
+};
+const FLAG_ROCKETS_GONE = 0x03e;
+const FLAG_SECRET_KEY = 0x1a8;
 
-/** Maps not worth routing through, given what the player has done so far. */
-export function closedTo(world, state) {
-  const closed = new Set();
-  const shut = state && state.tea ? [] : [...SAFFRON_GATES];
-  if (state && state.sailed) shut.push("SSAnne_Exterior");
-  for (const name of shut) {
-    const at = world.meta.maps.findIndex((m) => m.name === name);
-    if (at >= 0) closed.add(at);
+/** The gates still shut on this save, as `{ index, what, needs, gone }`. */
+export function gatesShut(world, state) {
+  const out = [];
+  for (const [name, gate] of Object.entries(GATES)) {
+    if (state && gate.open(state)) continue;
+    // With no save to ask, the ship is assumed to be there: it is only ever
+    // missing for a reason that has been read.
+    if (!state && gate.gone) continue;
+    const index = world.meta.maps.findIndex((m) => m.name === name);
+    if (index >= 0) out.push({ index, what: gate.what, needs: gate.needs, gone: !!gate.gone });
   }
-  return closed;
+  return out;
 }
+
+/** The same, as maps a route search is not to enter. */
+export const closedTo = (world, state) => new Set(gatesShut(world, state).map((g) => g.index));
 
 /** Whether a tree can be cut down: somebody knows CUT, and the second badge
  *  is what lets it be used outside a battle. */
@@ -270,11 +306,11 @@ export function* cutDown(way) {
  * is shut and the trip is planned around it, which covers the story gates
  * nobody has written down.
  */
-export function* goTo(world, target, { hops = 24, patience = PATIENCE } = {}) {
+export function* goTo(world, target, { hops = 24, patience = PATIENCE, careful = false, until = null } = {}) {
   const targets = [].concat(target);
   const refused = new Set();
   let shut = null;
-  let tea = false;
+  let story = null;
   let cut = false;
   let forgiven = 0;
   let wasted = 0;
@@ -298,13 +334,17 @@ export function* goTo(world, target, { hops = 24, patience = PATIENCE } = {}) {
     // Being able to is only ever learned, never unlearned: a frame in which
     // the save cannot be read says "no badges, nobody knows CUT", and a whole
     // trip should not be planned on one.
-    if (!shut) shut = closedTo(world, state);
-    if (state.tea && !tea) { tea = true; for (const at of closedTo(world, {})) shut.delete(at); }
+    const gates = closedTo(world, state);
+    if (!shut) { shut = new Set(gates); story = gates; }
+    for (const at of story) if (!gates.has(at)) shut.delete(at);
     cut = cut || canCut(state);
 
     if (before && sameSpot(here, before)) wasted += 1;
     else wasted = 0;
     before = here;
+
+    if (until && until(state)) return { ok: true, stopped: true, at: here };
+    if (careful && worn(state)) return { ok: false, tired: true, reason: "too hurt to go on", at: here };
 
     const plan = world.travel(here, targets, { blocked: refused, avoid: shut, cut });
     if (!plan) {
@@ -315,7 +355,7 @@ export function* goTo(world, target, { hops = 24, patience = PATIENCE } = {}) {
     if (plan.steps === 0) return { ok: true, at: here, target: plan.target };
 
     if (plan.tiles.length) {
-      const walked = yield* walkPath(plan.tiles, { patience, trees: plan.trees });
+      const walked = yield* walkPath(plan.tiles, { patience, trees: plan.trees, careful });
       if (!walked.ok) {
         if (walked.blocked) {
           const map = `${here.map.mapGroup}/${here.map.mapNum}`;
@@ -351,6 +391,39 @@ export function* goTo(world, target, { hops = 24, patience = PATIENCE } = {}) {
     }
   }
   return { ok: false, reason: "too many attempts" };
+}
+
+/** Whether the one in front is in no state to carry on walking into fights. */
+export const worn = (state) => {
+  const lead = state && state.party && state.party[0];
+  return !!lead && !!lead.record && (lead.hp < lead.maxHp * 0.35 || spent(lead));
+};
+
+/** Every Pokémon Center, as places to walk to. */
+export const centresOf = (world) => world.meta.centres.map((c) => ({ ...world.place(c.map) }));
+
+/**
+ * Walk somewhere and look after the party on the way.
+ *
+ * Between here and Celadon is a tunnel and four routes of trainers, and a
+ * walk that only walks arrives with nobody standing. So when the lead is
+ * worn down the trip breaks off to the nearest Centre and picks up again.
+ * If there is no Centre to be had it presses on: hurt and walking beats
+ * standing still.
+ */
+export function* goSafely(world, target, options = {}) {
+  let careful = true;
+  for (let leg = 0; leg < 14; leg++) {
+    const out = yield* goTo(world, target, { ...options, careful });
+    if (!out.tired) return out;
+    const there = yield* goTo(world, centresOf(world));
+    if (there.lost) return there;
+    if (!there.ok) { careful = false; continue; }
+    yield* settle(60);
+    const healed = yield* healInside(world);
+    if (!healed.ok) return healed;
+  }
+  return { ok: false, reason: "it keeps being worn down on the way" };
 }
 
 /**
@@ -635,7 +708,7 @@ function* toPartySlot(slot) {
  * does. Counting presses at that is how a run walks a cursor that is not on
  * screen and then reports that the cursor would not move.
  */
-function* cursorTo(index, { wait = 90 } = {}) {
+export function* cursorTo(index, { wait = 90 } = {}) {
   let state = yield 0;
   for (let frame = 0; frame < wait; frame++) {
     const menu = state && state.menu;
@@ -703,12 +776,8 @@ export function* healTrip(world, { from = null, back: comeBack = true } = {}) {
 
   // Every Centre is a target and the nearest by walking wins. Aiming at the
   // tile inside the door saves knowing how to open it.
-  const inside = world.meta.centres.map((c) => {
-    const m = world.place(c.map);
-    return { ...m };
-  });
-  const out = yield* goTo(world, inside);
-  if (!out.ok) return { ok: false, reason: `could not reach a Pokémon Center: ${out.reason}`, leg: "there" };
+  const out = yield* goTo(world, centresOf(world));
+  if (!out.ok) return { ...out, reason: `could not reach a Pokémon Center: ${out.reason}`, leg: "there" };
 
   yield* settle(60);
   const healed = yield* healInside(world);

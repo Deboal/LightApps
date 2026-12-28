@@ -66,6 +66,18 @@ const LAYOUT = {
   forgetCursor: SYMBOLS.sMoveSelectionCursorPos,
   askToLearn: SYMBOLS.BattleScript_AskToLearnMove,
   evolutionTask: SYMBOLS.Task_EvolutionScene,
+  objects: SYMBOLS.gObjectEvents,
+  startOrder: SYMBOLS.sStartMenuOrder,
+  startCount: SYMBOLS.sNumStartMenuItems,
+  shop: SYMBOLS.sShopData,
+  waiting: {
+    shopMenu: SYMBOLS.Task_ShopMenu,
+    shopList: SYMBOLS.Task_BuyMenu,
+    howMany: SYMBOLS.Task_BuyHowManyDialogueHandleInput,
+    chooseMon: SYMBOLS.Task_HandleChooseMonInput,
+    forgetMove: SYMBOLS.Task_HandleReplaceMoveYesNoInput,
+    stopLearning: SYMBOLS.Task_HandleStopLearningMoveYesNoInput,
+  },
   screens: {
     overworld: SYMBOLS.CB2_Overworld,
     battle: SYMBOLS.BattleMainCB2,
@@ -73,6 +85,7 @@ const LAYOUT = {
     summary: SYMBOLS.CB2_RunPokemonSummaryScreen,
     party: SYMBOLS.CB2_UpdatePartyMenu,
     bag: SYMBOLS.CB2_BagMenuRun,
+    shop: SYMBOLS.CB2_BuyMenu,
   },
 };
 
@@ -548,6 +561,16 @@ export function learnMoveOf(iwram, ewram, code) {
       : null;
     return prompt ? { prompt, move, slot: data(10), cursor } : null;
   }
+
+  // The third copy, for a move learned from the bag: a RARE CANDY's level.
+  const waiting = waitingOf(iwram, code).for;
+  if (waiting === "forgetMove" || waiting === "stopLearning") {
+    const menu = e(map.partyMenu);
+    return {
+      prompt: waiting === "forgetMove" ? "forget" : "stop",
+      move: half(ewram, menu + 0x0e), slot: ewram[menu + 9], cursor,
+    };
+  }
   return null;
 }
 
@@ -596,6 +619,59 @@ export function fightOf(ewram, code) {
   };
 }
 
+/**
+ * What a menu outside battle is waiting for, by the task that is waiting.
+ *
+ * Several of these can be on one screen in turn -- a shop is a menu, then a
+ * list, then a number, then a question -- and the screen's name does not
+ * change between them. The task does. `count` is the number being chosen.
+ */
+export function waitingOf(iwram, code) {
+  const map = KNOWN[code];
+  if (!map || !iwram) return { for: null, count: 0 };
+  const tasks = map.tasks - IWRAM_BASE;
+  for (let i = 0; i < 16; i++) {
+    const at = tasks + i * 40;
+    if (!iwram[at + 4]) continue;
+    const fn = word(iwram, at);
+    for (const [name, where] of Object.entries(map.waiting)) {
+      if (where.includes(fn)) return { for: name, count: half(iwram, at + 8 + 2) };
+    }
+  }
+  return { for: null, count: 0 };
+}
+
+/** Map coordinates are kept with a seven-tile border on. */
+const BORDER = 7;
+
+/**
+ * Everybody and everything on screen: where each is, where the map first put
+ * it, and which way it faces (0 to 3, as DOWN UP LEFT RIGHT). A trainer who
+ * has walked up to you is not where the map says, and an item ball that has
+ * been taken is not here at all.
+ */
+export function objectsOf(ewram, code) {
+  const map = KNOWN[code];
+  if (!map || !ewram) return [];
+  const out = [];
+  const signed = (at) => (half(ewram, at) << 16) >> 16;
+  for (let i = 0; i < 16; i++) {
+    const at = map.objects - EWRAM_BASE + i * 0x24;
+    if (!(ewram[at] & 1)) continue;
+    out.push({
+      x: signed(at + 0x10) - BORDER, y: signed(at + 0x12) - BORDER,
+      homeX: signed(at + 0x0c) - BORDER, homeY: signed(at + 0x0e) - BORDER,
+      facing: (ewram[at + 0x18] & 15) - 1,
+      mapGroup: ewram[at + 0x0a], mapNum: ewram[at + 9],
+      player: (ewram[at + 2] & 1) === 1,
+    });
+  }
+  return out;
+}
+
+/** The START menu's entries in order, by the game's own numbering. */
+export const START = { POKEDEX: 0, POKEMON: 1, BAG: 2 };
+
 /** Where each pocket sits in SaveBlock1, and how many slots it has. */
 const POCKETS = { items: [0x310, 42], key: [0x3b8, 30], balls: [0x430, 13] };
 const MONEY = 0x290;
@@ -632,6 +708,21 @@ export function bagOf(iwram, ewram, code) {
 
 /** The eight badges, one flag each from here. */
 const FLAG_BADGES = 0x820;
+
+function startMenuOf(ewram, code) {
+  const map = KNOWN[code];
+  if (!map || !ewram) return [];
+  const at = map.startOrder - EWRAM_BASE;
+  return [...ewram.subarray(at, at + Math.min(9, ewram[map.startCount - EWRAM_BASE]))];
+}
+
+/** Which row of the shop's list is under the cursor, scrolling included. */
+function shopRowOf(ewram, code) {
+  const map = KNOWN[code];
+  if (!map || !ewram) return 0;
+  const at = map.shop - EWRAM_BASE;
+  return half(ewram, at + 0xc) + half(ewram, at + 0xe);
+}
 
 /** Whether the Saffron guards have been given their tea. */
 const FLAG_GOT_TEA = 0x2a6;
@@ -677,6 +768,10 @@ export function readState(core, code) {
     flag,
     fight: fightOf(e, code),
     bag: bagOf(i, e, code),
+    waiting: waitingOf(i, code),
+    objects: objectsOf(e, code),
+    startMenu: startMenuOf(e, code),
+    shopRow: shopRowOf(e, code),
     code,
   };
 }

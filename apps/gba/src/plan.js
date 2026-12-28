@@ -19,7 +19,8 @@
 
 import { BTN } from "./buttons.js";
 import { drive } from "./drive.js";
-import { goTo, healTrip, leadWith, access } from "./journey.js";
+import { goSafely, healTrip, leadWith, access } from "./journey.js";
+import { buy, collect, fight, itemOf, useItem, useOf } from "./actions.js";
 import { STATS, FULL, MAX_TOTAL, statOf, totalOf } from "./evs.js";
 import { learnKeys } from "./prompts.js";
 import { runner } from "./policy.js";
@@ -33,11 +34,21 @@ export const placeName = (name) =>
 const nameOf = (step, mon) =>
   (mon && mon.name) || (step.species ? SPECIES[speciesOf(step.species)] || step.species : "it");
 
+const VERBS = ["go", "heal", "lead", "train", "evs", "catch", "pickup", "buy", "use", "fight"];
+/** The ones that need to know what is in the world as well as where. */
+const WORLDLY = ["pickup", "buy", "use", "fight"];
+const many = (n) => (n > 1 ? `${n} × ` : "");
+const plainName = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
 /** A step in words, for the list on screen. */
 export function stepText(step, party) {
   const mon = Number.isInteger(step.slot) && party ? party[step.slot] : null;
   const at = step.place ? ` at ${placeName(step.place)}` : "";
   switch (step.do) {
+    case "pickup": return step.item ? `Pick up ${many(step.count)}${step.item}${at}` : step.count === 1 ? `Pick up the nearest item${at}` : step.count ? `Pick up ${step.count} items${at}` : `Pick up what is left${at}`;
+    case "buy": return `Buy ${many(step.count || 1)}${step.item}`;
+    case "use": return `Use ${many(step.count || 1)}${step.item}${mon ? ` on ${mon.name}` : ""}`;
+    case "fight": return `Fight ${step.trainer}${at}${mon ? ` with ${mon.name}` : ""}`;
     case "go": return `Go to ${placeName(step.place)}`;
     case "heal": return "Heal at the nearest Pokémon Center";
     case "lead": return `Put ${nameOf(step, mon)} first`;
@@ -53,13 +64,25 @@ export function stepText(step, party) {
  *
  * The schema makes a plan well-formed. It cannot make "Route 99" exist.
  */
-export function problemsWith(plan, { party, world }) {
+export function problemsWith(plan, { party, world, atlas = null }) {
   const out = [];
   const steps = plan && plan.steps;
   if (!Array.isArray(steps) || steps.length === 0) return ["there is nothing in this plan to do"];
   let caughtOne = false;
   for (const step of steps) {
-    if (!["go", "heal", "lead", "train", "evs", "catch"].includes(step.do)) { out.push(`"${step.do}" is not something it can do`); continue; }
+    if (!VERBS.includes(step.do)) { out.push(`"${step.do}" is not something it can do`); continue; }
+    if (WORLDLY.includes(step.do) && !atlas) { out.push("what is in this game's world has not loaded, so it cannot do that yet"); continue; }
+    if (step.do === "buy" || step.do === "use" || (step.do === "pickup" && step.item)) {
+      const id = itemOf(atlas, step.item);
+      if (!id) out.push(`there is no item called ${step.item}`);
+      else if (step.do === "use") {
+        const how = useOf(atlas.itemName(id));
+        if (!how) out.push(`it does not know how to use ${atlas.itemName(id)}`);
+        else if (how.onMon && !(Number.isInteger(step.slot) && party && party[step.slot])) out.push(`it does not say who to use ${atlas.itemName(id)} on`);
+      }
+    }
+    if (step.do === "fight" && !plainName(step.trainer)) out.push("it does not say who to fight");
+    if (step.count !== undefined && step.count !== null && !(step.count >= 1 && step.count <= 99)) out.push("a number of things has to be from 1 to 99");
     if (step.place && (!world || !world.standAt(step.place))) out.push(`there is no place called ${step.place}`);
     if (step.do === "go" && !step.place) out.push("a trip needs somewhere to go");
     if (step.species && !speciesOf(step.species)) out.push(`there is no Pokémon called ${step.species}`);
@@ -118,12 +141,13 @@ export function damage(before, party, notes = []) {
  * `io.mark()` takes a save state and `io.rewind()` goes back to it. Without
  * them a step is still retried, just never undone.
  */
-export function planRunner(plan, { world = null, route = null, io = null, tries = TRIES } = {}) {
+export function planRunner(plan, { world = null, atlas = null, route = null, io = null, tries = TRIES } = {}) {
   const steps = plan.steps;
   const originals = [];
   const stops = [];
   const notes = [];
   const finishedSteps = [];
+  const told = [];
   let at = 0;
   let attempt = 0;
   let current = null; // { run } or { trip }
@@ -178,7 +202,11 @@ export function planRunner(plan, { world = null, route = null, io = null, tries 
           : `${step.species || "That Pokémon"} is not in the party`;
       }
     }
-    if (step.do === "go") current = { trip: drive(() => goTo(world, world.standAt(step.place))) };
+    if (WORLDLY.includes(step.do)) {
+      const doing = beginWorldly(step, state);
+      if (typeof doing === "string") return doing;
+      current = { trip: drive(doing, { budget: 60 * 60 * 90 }) };
+    } else if (step.do === "go") current = { trip: drive(() => goSafely(world, world.standAt(step.place)), { budget: 60 * 60 * 90 }) };
     else if (step.do === "heal") current = { trip: drive(() => healTrip(world, { back: false })) };
     else if (step.do === "lead") current = { trip: drive(() => leadWith(want)) };
     else {
@@ -195,6 +223,57 @@ export function planRunner(plan, { world = null, route = null, io = null, tries 
       }
     }
     return null;
+  };
+
+  const inPlace = (step) => {
+    const map = step.place ? world.standAt(step.place) : null;
+    return (t) => !map || (t.mapGroup === map.mapGroup && t.mapNum === map.mapNum);
+  };
+
+  /** The journey for a step that does something to the world, or in words why
+   *  there is not one. */
+  const beginWorldly = (step, state) => {
+    if (step.do === "pickup") {
+      const id = step.item ? itemOf(atlas, step.item) : 0;
+      const here = inPlace(step);
+      // One if it was named and no number given; everything there otherwise.
+      const count = step.count || (step.item || !step.place ? 1 : 99);
+      const choose = (survey) => survey.found
+        .filter((t) => (t.kind === "item" || t.kind === "hidden") && !t.buried && t.status === "open" && t.steps >= 0)
+        .filter((t) => (!id || t.item === id) && here(t) && (step.x === undefined || (t.x === step.x && t.y === step.y)))
+        .sort((a, b) => a.steps - b.steps);
+      return () => collect(world, atlas, choose, count);
+    }
+    if (step.do === "buy") return () => buy(world, atlas, itemOf(atlas, step.item), step.count || 1);
+    if (step.do === "use") {
+      const id = itemOf(atlas, step.item);
+      want = Number.isInteger(step.slot) ? subject(step, state.party) : null;
+      const target = want;
+      return function* () {
+        let last = null;
+        for (let i = 0; i < (step.count || 1); i++) {
+          const now = yield 0;
+          last = yield* useItem(atlas, id, target ? slotOfMon(now.party, target, step.slot) : 0);
+          if (!last.ok) return i > 0 ? { ...last, reason: `used ${i}, then ${last.reason}` } : last;
+        }
+        return last;
+      };
+    }
+    // Somebody to fight. Called by name, or by what they are and a name, and
+    // the nearest if there are several of them.
+    const name = plainName(step.trainer);
+    const here = inPlace(step);
+    const all = atlas.survey(state, world).found.filter((t) => t.kind === "trainer" && here(t) &&
+      (step.x === undefined || (t.x === step.x && t.y === step.y)) &&
+      [t.name, `${t.kindName} ${t.name}`].some((n) => plainName(n) === name));
+    if (!all.length) return `There is no trainer called ${step.trainer}`;
+    const left = all.filter((t) => t.status === "open");
+    if (!left.length) return all.some((t) => t.status === "done") ? `${step.trainer} has already been beaten` : `${step.trainer} is not there at the moment`;
+    const near = left.filter((t) => t.steps >= 0).sort((a, b) => a.steps - b.steps);
+    if (!near.length) return `There is no way to walk to ${step.trainer} yet`;
+    want = Number.isInteger(step.slot) ? subject(step, state.party) : null;
+    const lead = want;
+    return () => fight(world, near[0], { lead });
   };
 
   /** Did it happen? Asked of the game rather than of whoever did it. */
@@ -214,7 +293,9 @@ export function planRunner(plan, { world = null, route = null, io = null, tries 
         if (!m || !m.record) return false;
         return m.record.evs[STATS[statOf(step.stat)].key] >= Math.min(step.level, FULL) || totalOf(m.record.evs) >= MAX_TOTAL;
       }
-      case "catch": return !!(out && out.ok);
+      // These finish by asking the save themselves -- a flag, or a count in
+      // the bag -- so their word is the game's.
+      case "catch": case "pickup": case "buy": case "use": case "fight": return !!(out && out.ok);
       default: return false;
     }
   };
@@ -290,30 +371,36 @@ export function planRunner(plan, { world = null, route = null, io = null, tries 
       const good = went(step, state, result);
       bank();
       const broken = damage(before, party, notes);
+      // Losing costs half the money and wakes up somewhere else. The game was
+      // marked before the step began, so it never has to have happened.
+      const lost = !!result.lost;
       current = null;
 
       if (good && !broken) {
         finishedSteps.push(step);
+        if (result.reason) told.push(result.reason);
         attempt = 0;
         at += 1;
         want = null;
         if (at >= steps.length) {
-          return over({ ok: true, final: true, reason: result.reason || (steps.length > 1 ? "Every step is done." : `Done: ${stepText(step, null)}.`) });
+          return over({ ok: true, final: true, reason: told.length ? told.join(" ") : steps.length > 1 ? "Every step is done." : `Done: ${stepText(step, null)}.` });
         }
         return { keys: 0 };
       }
 
-      const why = broken ? `${broken}, so the game was put back` : result.reason || "it did not work";
-      if (broken && io) io.rewind();
+      const why = broken ? `${broken}, so the game was put back`
+        : lost ? `${result.reason || "it lost"}${io ? ", so the game was put back to before it" : ""}`
+        : result.reason || "it did not work";
+      if ((broken || lost) && io) io.rewind();
       // Some answers do not improve with asking: no balls, no such Pokémon
       // here, nobody left standing, no way to walk there.
-      if (!broken && (result.final || result.unreachable)) {
+      if (!broken && !lost && (result.final || result.unreachable)) {
         return over({ reason: why, failed: at });
       }
       if (attempt >= tries) return over({ reason: why, failed: at, exhausted: true });
       attempt += 1;
       stops.push(why);
-      closing = broken ? 0 : 120;
+      closing = (broken || lost) && io ? 0 : 120;
       // A different moment, so the same press does not land the same way.
       idle = attempt * 37;
       return { keys: 0 };

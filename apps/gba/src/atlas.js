@@ -5,7 +5,7 @@
 // against the flags of the game that is running. Together they are the thing a
 // strategy guide cannot be: a guide that knows what you have done.
 
-import { access } from "./journey.js";
+import { access, gatesShut } from "./journey.js";
 
 export async function loadAtlas(url = "assets/atlas.json", { fetch: get = fetch } = {}) {
   const r = await get(url);
@@ -15,7 +15,7 @@ export async function loadAtlas(url = "assets/atlas.json", { fetch: get = fetch 
 
 const KINDS = {
   item: (r) => ({ item: r[4] }),
-  hidden: (r) => ({ item: r[4], count: r[5] }),
+  hidden: (r) => ({ item: r[4], count: r[5], buried: !!r[6] }),
   trainer: (r) => ({ flags: r[4], kindName: r[5], name: r[6], party: r[7], double: !!r[8] }),
   shop: (r) => ({ sells: r[4] }),
   gift: (r) => ({ gives: r[4], got: r[5] }),
@@ -25,14 +25,14 @@ const KINDS = {
 
 /** Badge names in order, and what each lets you do outside battle. */
 export const BADGES = [
-  { name: "Boulder", from: "Brock, Pewter City", field: "FLASH" },
-  { name: "Cascade", from: "Misty, Cerulean City", field: "CUT" },
-  { name: "Thunder", from: "Lt. Surge, Vermilion City", field: "FLY" },
-  { name: "Rainbow", from: "Erika, Celadon City", field: "STRENGTH" },
-  { name: "Soul", from: "Koga, Fuchsia City", field: "SURF" },
-  { name: "Marsh", from: "Sabrina, Saffron City", field: "ROCK SMASH" },
-  { name: "Volcano", from: "Blaine, Cinnabar Island", field: "WATERFALL" },
-  { name: "Earth", from: "Giovanni, Viridian City", field: null },
+  { name: "Boulder", leader: "BROCK", from: "Brock, Pewter City", field: "FLASH" },
+  { name: "Cascade", leader: "MISTY", from: "Misty, Cerulean City", field: "CUT" },
+  { name: "Thunder", leader: "LT. SURGE", from: "Lt. Surge, Vermilion City", field: "FLY" },
+  { name: "Rainbow", leader: "ERIKA", from: "Erika, Celadon City", field: "STRENGTH" },
+  { name: "Soul", leader: "KOGA", from: "Koga, Fuchsia City", field: "SURF" },
+  { name: "Marsh", leader: "SABRINA", from: "Sabrina, Saffron City", field: "ROCK SMASH" },
+  { name: "Volcano", leader: "BLAINE", from: "Blaine, Cinnabar Island", field: "WATERFALL" },
+  { name: "Earth", leader: "GIOVANNI", from: "Giovanni, Viridian City", field: null },
 ];
 
 export function atlas(data) {
@@ -131,12 +131,12 @@ export function atlas(data) {
         else if (what === "boulder") out.push({ what: "a boulder", map: m.name, index, x, y, needs: ["STRENGTH and the Rainbow Badge"] });
       }
     });
-    if (pass.avoid.size) {
-      for (const index of pass.avoid) {
-        const m = world.meta.maps[index];
-        if (/^SSAnne/.test(m.name)) continue; // gone for good, and nothing brings it back
-        if (m.w.some(([, , to]) => to >= 0 && reached.any(to))) out.push({ what: "a thirsty guard", map: m.name, index, needs: ["TEA, from an old woman in Celadon City"] });
-      }
+    for (const gate of gatesShut(world, state)) {
+      if (gate.gone) continue; // nothing brings it back, so nothing to say
+      const m = world.meta.maps[gate.index];
+      // Shut is only in the way if the player can get to the outside of it.
+      const near = world.meta.maps.some((o, i) => reached.any(i) && o.w.some(([x, y, to]) => to === gate.index && touch(i, x, y)));
+      if (near) out.push({ what: gate.what, map: m.name, index: gate.index, needs: gate.needs });
     }
     return out;
   };

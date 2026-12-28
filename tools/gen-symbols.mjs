@@ -82,6 +82,18 @@ const WANTED = {
   sMoveSelectionCursorPos: "which move the 'forget which?' screen is pointing at",
   BattleScript_AskToLearnMove: "the script that asks. The questions sit at +0x11 and +0x20",
   Task_EvolutionScene: "the evolution scene's task",
+  // People and things as they stand now, rather than where the map put them.
+  gObjectEvents: "sixteen 0x24-byte records: where everything on screen is and which way it faces",
+  // Menus outside battle.
+  sStartMenuOrder: "which entry is where in the START menu, so BAG is found by name and SAVE is never counted past",
+  sNumStartMenuItems: "how many of those there are",
+  sShopData: "the shop list: row at +0xc and scroll at +0xe",
+  Task_ShopMenu: "BUY / SELL / SEE YA",
+  Task_BuyMenu: "the shop's list is waiting for a choice",
+  Task_BuyHowManyDialogueHandleInput: "how many?",
+  Task_HandleChooseMonInput: "the party screen is waiting for a choice",
+  Task_HandleReplaceMoveYesNoInput: "delete a move to make room? -- the third copy of that question, outside battle",
+  Task_HandleStopLearningMoveYesNoInput: "stop trying to learn it?",
   // Which screen is up, by the function drawing it.
   CB2_Overworld: "walking around",
   BattleMainCB2: "in a battle",
@@ -89,13 +101,16 @@ const WANTED = {
   CB2_RunPokemonSummaryScreen: "a summary, or the 'forget which move?' picker",
   CB2_UpdatePartyMenu: "the party screen",
   CB2_BagMenuRun: "the bag",
+  CB2_BuyMenu: "the shop's list",
 };
 
 /** Symbols that are Thumb code rather than data: the pointer has bit 0 set. */
 const CODE = new Set([
   "HandleInputChooseAction", "HandleInputChooseMove", "WaitForMonSelection", "Task_EvolutionScene",
   "CB2_Overworld", "BattleMainCB2", "CB2_EvolutionSceneUpdate", "CB2_RunPokemonSummaryScreen",
-  "CB2_UpdatePartyMenu", "CB2_BagMenuRun",
+  "CB2_UpdatePartyMenu", "CB2_BagMenuRun", "CB2_BuyMenu",
+  "Task_ShopMenu", "Task_BuyMenu", "Task_BuyHowManyDialogueHandleInput", "Task_HandleChooseMonInput",
+  "Task_HandleReplaceMoveYesNoInput", "Task_HandleStopLearningMoveYesNoInput",
 ]);
 
 /** ROM data rather than code: differs per build like code does, but nothing
