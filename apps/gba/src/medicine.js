@@ -6,6 +6,7 @@
 
 import { BTN, cursorStep } from "./buttons.js";
 import { beat } from "./drive.js";
+import { TYPES, against } from "./wild.js";
 
 /** What each gives back, by item id. */
 const GIVES = new Map([[13, 20], [22, 50], [26, 50], [27, 60], [28, 80], [29, 100], [21, 200], [20, 999], [19, 999]]);
@@ -17,8 +18,8 @@ const CURES = [
   { bits: 0x80, item: 14, bad: true }, // TOXIC: worse every turn
   { bits: 0x07, item: 17, bad: true }, // asleep
   { bits: 0x20, item: 16, bad: true }, // frozen
+  { bits: 0x40, item: 18, bad: true }, // paralysed: a turn in four, and last to move
   { bits: 0x08, item: 14 },
-  { bits: 0x40, item: 18 },
   { bits: 0x10, item: 15 },
 ];
 
@@ -43,15 +44,22 @@ export function potionFor(bag, mon, hit) {
  *
  * Koga again: two ANTIDOTES in the bag and a CHARIZARD losing 9, then 18, then
  * 27 a turn. What gets worse, or stops a turn being taken at all, is always
- * worth one. The rest are only while there is plenty of fight left in them.
+ * worth one. The rest are only while there is plenty of fight left in them,
+ * and not in front of somebody with the better of the types: a CHARIZARD who
+ * stopped to cure a little poison in front of a RHYHORN had no next turn.
  */
-export function cureFor(bag, mon, status) {
+export function cureFor(bag, mon, status, threatened = false) {
   if (!bag || !mon || mon.fainted) return 0;
   const has = (id) => bag.items.some((i) => i.id === id && i.count > 0);
   const what = CURES.find((c) => status & c.bits);
-  if (!what || (!what.bad && mon.hp < mon.maxHp * 0.5)) return 0;
+  if (!what || (!what.bad && (threatened || mon.hp < mon.maxHp * 0.5))) return 0;
   return has(what.item) ? what.item : has(FULL_HEAL) ? FULL_HEAL : 0;
 }
+
+/** How many potions worth having in a hard battle are in the bag. */
+export const stocked = (bag) => (bag ? bag.items.filter((i) => GIVES.has(i.id) && GIVES.get(i.id) >= 50).reduce((n, i) => n + i.count, 0) : 0);
+/** What to look for in a shop, best value for a strong Pokémon first. */
+export const WORTH_BUYING = [21, 28, 27, 22, 20];
 
 const countIn = (bag, id) => { const i = bag && bag.items.find((t) => t.id === id); return i ? i.count : 0; };
 
@@ -110,7 +118,9 @@ export function medic({ most = 8 } = {}) {
       if (mon.level < Math.max(...party.map((m) => m.level)) - 10) return null;
       const low = mon.hp <= Math.max(hit * 1.15, mon.maxHp * 0.3);
       const status = (fight.me && fight.me.status) || 0;
-      const id = (low && potionFor(bag, mon, hit)) || cureFor(bag, mon, status);
+      const mine = mon.record ? TYPES[mon.record.species] || [] : [];
+      const threatened = (TYPES[foe.species] || []).some((t) => against(t, mine) > 1);
+      const id = (low && potionFor(bag, mon, hit)) || cureFor(bag, mon, status, threatened);
       if (!id) return null;
       giving = { id, had: countIn(bag, id), since: frame };
       return 0;

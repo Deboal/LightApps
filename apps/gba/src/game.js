@@ -59,6 +59,7 @@ const LAYOUT = {
   moveToLearn: SYMBOLS.gMoveToLearn,
   battleMons: SYMBOLS.gBattleMons,
   outcome: SYMBOLS.gBattleOutcome,
+  results: SYMBOLS.gBattleResults,
   enemyParty: SYMBOLS.gEnemyParty,
   bagMenu: SYMBOLS.gBagMenuState,
   saveBlock2: SYMBOLS.gSaveBlock2Ptr,
@@ -291,6 +292,8 @@ export function battleMenuOf(iwram, ewram, code) {
      *  reported that the battle had stopped responding. The battle was
      *  responding perfectly. */
     trainer: (at32(map.battleType) & BATTLE_TYPE_TRAINER) !== 0,
+    /** Turns that have passed in this battle. */
+    turn: iwram[map.results + 0x13 - IWRAM_BASE] ?? null,
     /** "hidden" is a ghost nobody can hit, and running is all there is.
      *  "shown" is the one that blocks the stairs, and running from it only
      *  puts you back in front of it. */

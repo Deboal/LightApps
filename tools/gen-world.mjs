@@ -206,6 +206,35 @@ for (const [group, name] of groups.group_order.entries()) {
   }
 }
 
+/**
+ * Doors a map shuts when it loads, until a flag says somebody opened them.
+ *
+ * `call_if_unset FLAG, Close…Door` in the map's own script, and the tiles in
+ * the routine it calls. One that answers when A is pressed at it is a "lock";
+ * the rest of the same door is only ever a wall that goes ("shut").
+ */
+const doorScripts = read("data/scripts/silphco_doors.inc").toString("utf8");
+const doorsOf = (m) => {
+  const script = read(`data/maps/${m.name}/scripts.inc`).toString("utf8");
+  const out = [];
+  for (const [, flag, label] of script.matchAll(/call_if_unset (FLAG_\w+), (EventScript_Close\w+)/g)) {
+    const from = doorScripts.indexOf(`${label}::`);
+    if (from < 0) throw new Error(`${m.name}: no ${label}`);
+    const body = doorScripts.slice(from, doorScripts.indexOf("return", from));
+    const l = layoutIndex.get(m.json.layout);
+    let locks = 0;
+    for (const [, x, y] of body.matchAll(/setmetatile (\d+), (\d+), \w+, 1/g)) {
+      const i = Number(y) * layouts[l].w + Number(x);
+      if (!((blobs[l][i >> 2] >> ((i & 3) * 2)) & 1)) continue; // a wall either way
+      const lock = (m.json.bg_events || []).some((b) => b.x === Number(x) && b.y === Number(y) && /Door/.test(b.script || ""));
+      if (lock) locks++;
+      out.push([Number(x), Number(y), lock ? "lock" : "shut", flagOf(flag)]);
+    }
+    if (!locks) throw new Error(`${m.name}: ${label} has nothing to press A at`);
+  }
+  return out;
+};
+
 const DIRS = { down: 0, up: 1, left: 2, right: 3 };
 
 /**
@@ -255,7 +284,8 @@ const out = {
     ...((r) => (r ? { r } : {}))(elevatorOf(m)),
     ...((o) => (o.length ? { o } : {}))((m.json.object_events || [])
       .filter((e) => OBSTACLE[e.graphics_id])
-      .map((e) => (OBSTACLE[e.graphics_id] === "ball" ? [e.x, e.y, "ball", flagOf(e.flag)] : [e.x, e.y, OBSTACLE[e.graphics_id]]))),
+      .map((e) => (OBSTACLE[e.graphics_id] === "ball" ? [e.x, e.y, "ball", flagOf(e.flag)] : [e.x, e.y, OBSTACLE[e.graphics_id]]))
+      .concat(doorsOf(m))),
     c: (m.json.connections || [])
       .filter((c) => DIRS[c.direction] !== undefined && mapIndex.has(c.map))
       .map((c) => [DIRS[c.direction], c.offset, mapIndex.get(c.map)]),

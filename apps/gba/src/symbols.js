@@ -62,6 +62,8 @@ export const SYMBOLS = {
   sLockFieldControls: 0x03000f9c,
   /** per-frame bookkeeping; the in-battle flag lives in its flags */
   gMain: 0x030030f0,
+  /** how many turns have passed, at +0x13, which is how a move the game would not have is told from a turn spent paralysed */
+  gBattleResults: 0x03004f90,
   /** a function pointer that *is* the battle's state: one address while the action menu waits for input, another while the move list does */
   gBattlerControllerFuncs: 0x03004fe0,
   /** SaveBlock1, which holds the position and the last heal */

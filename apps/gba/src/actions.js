@@ -9,9 +9,10 @@
 import { BTN } from "./buttons.js";
 import { tap, settle, beat } from "./drive.js";
 import { START } from "./game.js";
-import { backToOverworld, cursorTo, face, goSafely, healInside, centresOf, hearOut, leadWith, throughBattle } from "./journey.js";
+import { backToOverworld, cursorTo, face, goSafely, goTo, healInside, centresOf, hearOut, leadWith, throughBattle } from "./journey.js";
 import { learnKeys } from "./prompts.js";
 import { champion, strongest } from "./matchup.js";
+import { WORTH_BUYING, stocked } from "./medicine.js";
 import { spent } from "./policy.js";
 
 const STEP = [[0, 1], [0, -1], [-1, 0], [1, 0]];
@@ -269,6 +270,31 @@ export function* buy(world, atlas, id, count) {
   return { ok: true, reason: `Bought ${count} × ${name} for ₽${(price * count).toLocaleString()}.` };
 }
 
+/** Potions to have in the bag before going back to somebody who won. */
+const SHELF = 6;
+
+/** What `restock` would buy: `{ id, count, cost }`, or null if nothing. Never
+ *  more than a quarter of the money, because it was not asked to spend any. */
+export function shoppingList(state, atlas, world) {
+  if (!state.bag) return null;
+  const want = SHELF - stocked(state.bag);
+  if (want < 2) return null;
+  const open = atlas.survey(state, world).found.filter((t) => t.kind === "shop" && t.status === "open" && t.steps >= 0);
+  for (const id of WORTH_BUYING) {
+    if (!open.some((t) => t.sells.includes(id))) continue;
+    const price = atlas.data.items[id][1];
+    const count = Math.min(want, Math.floor(state.bag.money / 4 / price));
+    if (count >= 2) return { id, count, cost: count * price };
+  }
+  return null;
+}
+
+/** Buy what `shoppingList` says. */
+export function* restock(world, atlas) {
+  const list = shoppingList(yield* settle(6), atlas, world);
+  return list ? yield* buy(world, atlas, list.id, list.count) : { ok: false, reason: "there is nothing to stock up on" };
+}
+
 /** What can be used from the bag here, by the item's own name. */
 const HEALING = /^(POTION|SUPER POTION|HYPER POTION|MAX POTION|FULL RESTORE|FULL HEAL|ANTIDOTE|BURN HEAL|ICE HEAL|AWAKENING|PARLYZ HEAL|REVIVE|MAX REVIVE|FRESH WATER|SODA POP|LEMONADE|MOOMOO MILK|ENERGYPOWDER|ENERGY ROOT|HEAL POWDER|REVIVAL HERB|LAVA COOKIE)$/;
 const VITAMIN = /^(HP UP|PROTEIN|IRON|CARBOS|CALCIUM|ZINC)$/;
@@ -355,6 +381,40 @@ export function* ready(world) {
   if (!there.ok) return { ...there, reason: `could not get to a Pokémon Center first: ${there.reason}` };
   yield* settle(60);
   return yield* healInside(world);
+}
+
+/**
+ * Step on a tile somebody is waiting behind, ready for them.
+ *
+ * Your rival and Giovanni in Silph Co. are not spoken to: they start when a
+ * certain tile is trodden on. So it walks to the tile before, sees to
+ * everybody, marks the game, and only then takes the step. `foe` is what to
+ * call them.
+ */
+export function* walkInto(world, before, onto, done, { checkpoint = null, foe = "they" } = {}) {
+  let state = yield* settle(6);
+  const first = yield* leadWith(state.party[strongest(state.party)]);
+  if (!first.ok) return first;
+  for (let lap = 0; lap < 4; lap++) {
+    const came = yield* goSafely(world, before, { until: done });
+    if (!came.ok) return came;
+    if (came.stopped) return { ok: true };
+    state = yield* settle(6);
+    if (!unready(state.party)) break;
+    const well = yield* ready(world);
+    if (!well.ok) return well;
+  }
+  if (checkpoint) checkpoint(yield* settle(30));
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const on = yield* goTo(world, onto, { until: done, serious: true });
+    if (on.lost) return { ...on, reason: `${foe} won` };
+    const out = yield* seeThrough();
+    if (!out.ok) return { ...out, reason: out.lost ? `${foe} won` : out.reason };
+    let sure = 0;
+    for (let i = 0; i < 40 && sure < 3; i++) sure = done(yield* settle(3)) ? sure + 1 : 0;
+    if (sure >= 3) return { ok: true };
+  }
+  return { ok: false, reason: `${foe} did not turn up` };
 }
 
 /**

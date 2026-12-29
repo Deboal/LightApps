@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { atlas } from "../src/atlas.js";
 import { world } from "../src/world.js";
-import { itemOf, countOf, useOf } from "../src/actions.js";
+import { itemOf, countOf, shoppingList, useOf } from "../src/actions.js";
 import { champion, pickFor, rate, strongest } from "../src/matchup.js";
 import { movePicker } from "../src/policy.js";
 import { planRunner, problemsWith, stepText } from "../src/plan.js";
@@ -75,6 +75,12 @@ check("and with nobody left it says so", pickFor([{ ...zard, fainted: true }], n
   const q = movePicker();
   q.took(q.pick(zard).index);
   check("the menu still being up is not a refusal", q.pick(zard).id === id("WING ATTACK"));
+  // No PP spent either way; what differs is whether a turn went by.
+  const r = movePicker();
+  r.took(r.pick(zard, null, 3).index); r.away();
+  check("a turn lost to paralysis is not held against the move", r.pick(zard, null, 4).id === id("WING ATTACK"));
+  r.took(0); r.away();
+  check("a move turned down with no turn passing is", r.pick(zard, null, 4).id === id("EMBER"));
 }
 
 // -- plans
@@ -126,6 +132,8 @@ const down = party.map((m) => ({ ...m, hp: 0, fainted: true }));
   check("TOXIC is cured at once, and with an ANTIDOTE before a FULL HEAL", cureFor(bag([23, 1], [14, 2]), well, 0x180) === 14);
   check("sleep is woken from", cureFor(bag([17, 1]), hurt, 3) === 17);
   check("plain poison is lived with once it is nearly over", cureFor(bag([14, 1]), well, 8) === 14 && cureFor(bag([14, 1]), hurt, 8) === 0);
+  check("nor in front of somebody who hits it hard", cureFor(bag([14, 1]), well, 8, true) === 0 && cureFor(bag([14, 1]), well, 0x80, true) === 14);
+  check("paralysis is cured however hurt they are", cureFor(bag([18, 1]), hurt, 0x40) === 18);
   check("nothing is given for nothing, or for what there is no cure to hand for", cureFor(bag([14, 1]), well, 0) === 0 && cureFor(bag([14, 1]), well, 0x40) === 0);
 
   const big = { ...mon("CHARIZARD", 46, ["WING ATTACK"]), hp: 20, maxHp: 150 };
@@ -138,6 +146,17 @@ const down = party.map((m) => ({ ...m, hp: 0, fainted: true }));
   check("it is given in a battle with a trainer", goes(facing(0)));
   check("not to one sent in to be knocked out", !goes(facing(1)));
   check("and not against a wild one", !goes(facing(0, { trainer: false })));
+}
+
+// -- after losing, the shop. In Saffron, with the money off a real save.
+{
+  const saffron = W.meta.maps.find((m) => m.name === "SaffronCity");
+  const here = (money, items = []) => ({ party: [zard], badges: 7, tea: true, sailed: true, flag: () => false, has: () => false, bag: { money, items, balls: [] }, position: { x: 33, y: 33, map: { mapGroup: saffron.g, mapNum: saffron.n } } });
+  const buys = (state) => shoppingList(state, A, W);
+  check("HYPER POTIONS, since Saffron sells them", JSON.stringify(buys(here(65860))) === JSON.stringify({ id: 21, count: 6, cost: 7200 }), JSON.stringify(buys(here(65860))));
+  check("only as many as are missing", buys(here(65860, [{ id: 22, count: 1 }, { id: 13, count: 9 }])).count === 5);
+  check("never more than a quarter of the money", buys(here(12000)).cost <= 3000);
+  check("and nothing with a full bag or an empty purse", buys(here(65860, [{ id: 21, count: 6 }])) === null && buys(here(900)) === null);
 }
 
 // -- losing twice is a reason to train

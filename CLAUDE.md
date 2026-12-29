@@ -199,8 +199,10 @@ from a run that broke:
 - **Finish by asking the save**: a flag, or a count in the bag. Never the text.
 - **A lost battle did not happen.** Losing is reported before the black-out and
   the plan runner goes back to the mark. So is anything else marked `lost`.
-- **A move that cost no PP was refused.** DISABLE, TAUNT and TORMENT all put
-  the menu back; `movePicker` tries another rather than knowing their names.
+- **A move that cost no PP, with no turn passing, was refused.** DISABLE, TAUNT
+  and TORMENT all put the menu back; `movePicker` tries another rather than
+  knowing their names. A turn spent paralysed costs no PP either, which is why
+  the game's turn counter is asked.
 - Long walks are `goSafely`, which breaks off to a Centre when the lead is worn.
 - **A state is a snapshot.** `readState` copies whatever it hands out. A view
   over the machine's memory dies when that memory grows, which taking a save
@@ -222,8 +224,11 @@ write the row; nothing else lists them.
 - Each milestone is its own step with its own save state. Losing to Giovanni
   goes back to before Giovanni, with the LIFT KEY.
 - `fight` moves the mark up to just before the challenge (`checkpoint`), so
-  losing costs the battle and not the walk. After two losses the plan trains
-  the strongest two levels and goes back, at most three times.
+  losing costs the battle and not the walk. After the first loss the plan goes
+  shopping (up to six good potions, a quarter of the money at most, and it says
+  so); after two more it trains the strongest two levels, at most three times.
+- Somebody who starts when a tile is trodden on is `walkInto`: up to the tile
+  before, healed and marked, and then the step.
 - `medicine.js` gives a potion or a cure in a battle that was set out for: a
   potion only when it gives back more than the foe is taking, a cure for TOXIC
   and sleep always.
@@ -232,6 +237,10 @@ write the row; nothing else lists them.
 - Items on the ground are walls until picked up. The search goes round one if
   it can and picks it up if it cannot; a spinner in the Rocket Hideout shuts
   you in with one.
+- A pad is two places to the search: walked onto, which takes you away, and
+  landed on, which does not. One ROCKET can only be got past by using both.
+- Doors that a map shuts until a flag is set come out of the scripts with the
+  flag (`doorsOf` in `gen-world.mjs`), as something to press A at with the key.
 - Running from the ghost Marowak only brings it back, so the rule about not
   bothering with the weak does not apply to it (`battle.ghost`).
 

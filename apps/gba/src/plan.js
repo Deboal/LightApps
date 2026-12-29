@@ -20,7 +20,7 @@
 import { BTN } from "./buttons.js";
 import { drive } from "./drive.js";
 import { goSafely, healTrip, leadWith, access } from "./journey.js";
-import { buy, collect, fight, itemOf, useItem, useOf } from "./actions.js";
+import { buy, collect, fight, itemOf, restock, shoppingList, useItem, useOf } from "./actions.js";
 import { STORY, canReach, chainTo, goalOf, whatOpens } from "./story.js";
 import { STATS, FULL, MAX_TOTAL, statOf, totalOf } from "./evs.js";
 import { strongest } from "./matchup.js";
@@ -199,6 +199,8 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
   let current = null; // { run } or { trip }
   let losses = 0;
   let toughen = false;
+  let shopped = false;
+  let shop = null;
   let toughened = 0;
   let want = null;
   let before = [];
@@ -413,6 +415,15 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
       const step = steps[at];
       if (!current) {
         if (!party || party.some((m) => !m.record)) return { keys: 0 };
+        if (shop) {
+          shop = null;
+          const list = shoppingList(state, atlas, world);
+          if (list) {
+            notes.push(`It lost, so it bought ${list.count} × ${atlas.itemName(list.id)} for ₽${list.cost.toLocaleString()}`);
+            current = { toughening: true, trip: drive(() => restock(world, atlas), { budget: 60 * 60 * 30 }) };
+            return { keys: 0 };
+          }
+        }
         if (toughen) {
           toughen = false;
           const slot = strongest(party);
@@ -463,6 +474,7 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
         attempt = 0;
         losses = 0;
         toughened = 0;
+        shopped = false;
         at += 1;
         want = null;
         if (at >= steps.length) {
@@ -484,6 +496,15 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
       // stop doing, so a couple of levels first -- and only so often, because
       // some people cannot be beaten this week.
       if (lost) losses += 1;
+      // First the shop. It is quicker than training, and a bag with one
+      // potion in it and ₽65,000 is how Giovanni won twice.
+      if (lost && !shopped && world && atlas) {
+        shopped = true;
+        shop = true;
+        stops.push(why);
+        idle = 37;
+        return { keys: 0 };
+      }
       if (losses >= 2 && toughened < 3 && party && party.length) {
         toughened += 1;
         toughen = true;

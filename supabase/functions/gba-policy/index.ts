@@ -203,7 +203,7 @@ The program can do exactly these things:
 - pickup: walk to an item on the ground or a hidden one and pick it up, or several.
 - buy: walk to the nearest shop that sells something and buy it.
 - use: use an item from the bag. Only the ones marked usable, and shop medicines, vitamins, Repels, Rare Candies and evolution stones.
-- fight: walk to a trainer who has not been beaten, Gym Leaders included, and beat them. It heals first, leads with whoever suits, heals on the way when worn down, and if it loses the game is put back to before the battle. In a battle it uses potions from the bag, so for a hard one a buy of a few SUPER POTIONs or better first is worth it when there is money. If it keeps losing it trains a little by itself and tries again.
+- fight: walk to a trainer who has not been beaten, Gym Leaders included, and beat them. It heals first, leads with whoever suits, heals on the way when worn down, and if it loses the game is put back to before the battle. In a battle it uses potions from the bag, so for a hard one a buy of a few SUPER POTIONs or better first is worth it when there is money. If it loses it buys potions by itself with up to a quarter of the money, and if it keeps losing it trains a little and tries again.
 - story: do one of the parts of the story listed below. It does whatever has to come first by itself, so name only the part that was asked for.
 
 It cannot do anything else. It cannot give a Pokemon something to hold, teach a TM, sell, use Surf, Strength, Fly or any other field move but Cut, do any part of the story that is not in the story list, trade, or get anything out of the PC.

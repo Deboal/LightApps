@@ -142,7 +142,7 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
         state = yield on ? BTN.B : 0;
         continue;
       }
-      const want = picker.pick(fighter, state.fight && state.fight.foe);
+      const want = picker.pick(fighter, state.fight && state.fight.foe, battle.turn);
       const step = want ? cursorStep(battle.cursor, want.index) : 0;
       if (on && !step && want) picker.took(want.index);
       state = yield on ? (step || BTN.A) : 0;
@@ -161,7 +161,7 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
  * Pokémon that will interrupt halfway. So the plan is a proposal: press
  * towards the next tile, and only advance when the player is actually on it.
  */
-export function* walkPath(tiles, { patience = PATIENCE, onStep = null, trees = [], careful = false } = {}) {
+export function* walkPath(tiles, { patience = PATIENCE, onStep = null, trees = [], careful = false, serious = false } = {}) {
   let index = 0;
   let thrown = null; // where a spinner was stepped onto, and how long since it moved us
   let tries = 0;
@@ -172,7 +172,7 @@ export function* walkPath(tiles, { patience = PATIENCE, onStep = null, trees = [
   while (index < tiles.length) {
     if (!state) { state = yield 0; continue; }
     if (state.inBattle) {
-      const out = yield* throughBattle();
+      const out = yield* throughBattle({ potions: serious });
       if (!out.ok) return out;
       tries = 0;
       state = yield 0;
@@ -212,7 +212,7 @@ export function* walkPath(tiles, { patience = PATIENCE, onStep = null, trees = [
     held = 0;
     // A tree that is really there has refused the step by now. One already
     // cut this visit has not, and is walked over like anything else.
-    if (tries === 26 && cuts < 3 && trees.some((t) => t.x === next.x && t.y === next.y)) {
+    if (tries === 26 && cuts < 8 && trees.some((t) => t.x === next.x && t.y === next.y)) {
       cuts += 1;
       yield* cutDown(towards(here, next));
       tries = 0;
@@ -263,6 +263,7 @@ const FLAG_SECRET_KEY = 0x1a8;
 const FLAG_HIDEOUT_OPEN = 0x26d;
 const FLAG_LIFT = 0x2a5;
 const SILPH_SCOPE = 359;
+const CARD_KEY = 355;
 const flagged = (id) => (s) => !!s.flag && s.flag(id);
 
 const TEA = { what: "a thirsty guard", story: "TEA", needs: ["TEA, from an old woman in Celadon City"], open: (s) => s.tea };
@@ -271,7 +272,8 @@ const GATES = {
   SSAnne_Exterior: { what: "an empty dock", needs: ["the S.S. Anne, which has sailed for good"], open: (s) => !s.sailed, gone: true },
   ViridianCity_Gym: { what: "a locked Gym", needs: ["the other seven badges"], open: (s) => (s.badges & 0x7e) === 0x7e },
   CinnabarIsland_Gym: { what: "a locked Gym", needs: ["the SECRET KEY, from the Pokémon Mansion"], open: flagged(FLAG_SECRET_KEY) },
-  SaffronCity_Gym: { what: "Team Rocket", needs: ["them driven out of Silph Co."], open: flagged(FLAG_ROCKETS_GONE) },
+  SaffronCity_Gym: { what: "Team Rocket", story: "SILPH CO.", needs: ["them driven out of Silph Co."], open: flagged(FLAG_ROCKETS_GONE) },
+  SilphCo_1F: { what: "a security guard", needs: ["Mr. Fuji rescued, after which he nods off"], story: "MR. FUJI", open: flagged(0x23c) },
   RocketHideout_B1F: { what: "a hidden staircase", story: "ROCKET HIDEOUT", needs: ["the switch behind a poster in the Game Corner"], open: flagged(FLAG_HIDEOUT_OPEN) },
   // Not a wall: ghosts, from here up, that nothing can touch.
   PokemonTower_3F: { what: "ghosts nothing can hurt", story: "SILPH SCOPE", needs: ["the SILPH SCOPE, from the Rocket Hideout"], open: (s) => !!s.has && s.has(SILPH_SCOPE) },
@@ -319,9 +321,9 @@ export function access(world, state) {
   const walls = new Set();
   for (const [name, tiles, flags] of BARRIERS) if (!flags.every(has)) for (const [x, y] of tiles) walls.add(key(name, x, y));
   const moved = new Set(SLEEPERS.filter((s) => has(s[3])).map(([name, x, y]) => key(name, x, y)));
-  for (const m of world.meta.maps) for (const [x, y, what, gone] of m.o || []) if (what === "ball" && has(gone)) moved.add(`${m.g}/${m.n}:${x},${y}`);
+  for (const m of world.meta.maps) for (const [x, y, what, gone] of m.o || []) if (gone && has(gone)) moved.add(`${m.g}/${m.n}:${x},${y}`);
   const rides = new Set(Object.entries(LIFTS).filter(([, runs]) => state && runs(state)).map(([name]) => find(name)));
-  return { avoid: closedTo(world, state), cut: canCut(state), walls, moved, rides, take: true };
+  return { avoid: closedTo(world, state), cut: canCut(state), walls, moved, rides, take: true, key: !!state && !!state.has && state.has(CARD_KEY) };
 }
 
 /** Turn to face a direction. A press shorter than a step turns on the spot. */
@@ -406,7 +408,7 @@ export function* cutDown(way) {
  * is shut and the trip is planned around it, which covers the story gates
  * nobody has written down.
  */
-export function* goTo(world, target, { hops = 24, patience = PATIENCE, careful = false, until = null } = {}) {
+export function* goTo(world, target, { hops = 24, patience = PATIENCE, careful = false, until = null, serious = false } = {}) {
   const targets = [].concat(target);
   const refused = new Set();
   let shut = null;
@@ -425,7 +427,7 @@ export function* goTo(world, target, { hops = 24, patience = PATIENCE, careful =
   for (let hop = 0; hop < 400 && wasted < hops; hop++) {
     let state = yield 0;
     if (state && state.inBattle) {
-      const out = yield* throughBattle();
+      const out = yield* throughBattle({ potions: serious });
       if (!out.ok) return out;
       continue;
     }
@@ -443,6 +445,7 @@ export function* goTo(world, target, { hops = 24, patience = PATIENCE, careful =
     if (!shut) { shut = new Set(pass.avoid); story = pass.avoid; able = pass; }
     for (const at of story) if (!pass.avoid.has(at)) shut.delete(at);
     able.cut = able.cut || pass.cut;
+    able.key = able.key || pass.key;
     for (const at of able.walls) if (!pass.walls.has(at)) able.walls.delete(at);
     for (const at of pass.moved) able.moved.add(at);
     for (const at of pass.rides) able.rides.add(at);
@@ -486,7 +489,7 @@ export function* goTo(world, target, { hops = 24, patience = PATIENCE, careful =
     if (!plan.ride) rode = null;
 
     if (plan.tiles.length) {
-      const walked = yield* walkPath(plan.tiles, { patience, trees: plan.trees, careful });
+      const walked = yield* walkPath(plan.tiles, { patience, trees: plan.trees, careful, serious });
       if (!walked.ok) {
         if (walked.blocked) {
           const map = `${here.map.mapGroup}/${here.map.mapNum}`;
@@ -506,6 +509,18 @@ export function* goTo(world, target, { hops = 24, patience = PATIENCE, careful =
       }
     }
     if (plan.press === null) { yield* settle(4); continue; }
+
+    // A pad or a ladder takes whoever is standing on it, in its own time, and
+    // a pad may put them down on the same map. So nothing is pressed once on
+    // it, and being somewhere else is what says it worked.
+    if (plan.pad) {
+      const still = (s) => !!s && (!s.position || (onMap(s.position, here.map) && s.position.x === plan.pad.x && s.position.y === plan.pad.y));
+      let s = yield 0;
+      for (let i = 0; i < 300 && still(s) && !s.inBattle; i++) s = yield 0;
+      s = yield* settle(40);
+      if (still(s) && !s.inBattle && s.fieldLocked !== true) refused.add(`${here.map.mapGroup}/${here.map.mapNum}:${plan.pad.x},${plan.pad.y}`);
+      continue;
+    }
 
     // The exit. A door or a ladder has already gone by now -- the last step
     // was the exit -- and an arrow mat or a map edge wants the press.

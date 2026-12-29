@@ -72,6 +72,7 @@ const WANTED = {
   gBattlescriptCurrInstr: "which battle script instruction is running",
   gBattleMons: "both sides' live stats in battle, 0x58 bytes each; the foe is the second",
   gEnemyParty: "the other side; the first of them is the wild Pokémon in front of you",
+  gBattleResults: "how many turns have passed, at +0x13, which is how a move the game would not have is told from a turn spent paralysed",
   gBattleOutcome: "how the battle ended; 7 is caught",
   gBagMenuState: "which pocket is open and where its cursor is",
   gSaveBlock2Ptr: "SaveBlock2, whose encryptionKey hides item counts and money",

@@ -126,6 +126,8 @@ export function atlas(data) {
           if (pass.cut) continue;
           const knows = (state.party || []).some((p) => p.record && p.record.moves.some((v) => v.id === CUT));
           out.push({ what: "tree", map: m.name, index, x, y, needs: [knows ? null : "a Pokémon that knows CUT", state.badges & 2 ? null : "the Cascade Badge"].filter(Boolean) });
+        } else if (what === "lock") {
+          if (!pass.key && !pass.moved.has(`${m.g}/${m.n}:${x},${y}`)) out.push({ what: "a locked door", map: m.name, index, x, y, needs: ["the CARD KEY, from Silph Co. 5F"], story: "CARD KEY" });
         } else if (what === "snorlax") {
           if (!pass.moved.has(`${m.g}/${m.n}:${x},${y}`)) out.push({ what: "a sleeping SNORLAX", map: m.name, index, x, y, needs: ["the POKé FLUTE"], story: m.name === "Route12" ? "SNORLAX" : null });
         }
