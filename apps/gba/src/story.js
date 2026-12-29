@@ -10,12 +10,13 @@
 // is marked before it starts, so losing to Giovanni costs the walk back to
 // Giovanni and not the LIFT KEY as well.
 
-import { approach, fight, ready, seeThrough, speak } from "./actions.js";
+import { approach, fight, ready, seeThrough, speak, walkInto } from "./actions.js";
 import { access, choose, hearOut, pressUntil } from "./journey.js";
 import { settle } from "./drive.js";
 
 const LIFT_KEY = 356;
 const SILPH_SCOPE = 359;
+const CARD_KEY = 355;
 
 /** Somebody or something on a named map, as a row of the atlas if it is in
  *  there and as a bare position if it is not. */
@@ -107,6 +108,39 @@ export const STORY = [
       }
       return { ok: this.done(yield* settle(20)), reason: "Woke the SNORLAX." };
     },
+  },
+  {
+    id: "CARD KEY", text: "Get the CARD KEY from Silph Co.", why: "opens the locked doors in Silph Co.",
+    needs: ["TEA", "MR. FUJI"], sets: [0x192], has: [CARD_KEY], done: (s) => !!s.has && s.has(CARD_KEY),
+    *run(world, atlas) {
+      const well = yield* ready(world);
+      if (!well.ok) return well;
+      return yield* speak(world, at(world, atlas, "SilphCo_5F", 22, 21), this.done);
+    },
+  },
+  {
+    id: "SILPH CO.", text: "Drive Team Rocket out of Silph Co.", why: "opens Sabrina's Gym, and has your rival and Giovanni in it",
+    needs: ["CARD KEY"], sets: [0x03e, 0x04e, 0x053], done: flag(0x03e),
+    *run(world, atlas, checkpoint) {
+      const tile = (name, x, y) => { const { mapGroup, mapNum } = at(world, atlas, name, x, y); return { mapGroup, mapNum, x, y }; };
+      const rivalGone = flag(0x04e);
+      if (!rivalGone(yield* settle(6))) {
+        const won = yield* walkInto(world, tile("SilphCo_7F", 4, 5), [tile("SilphCo_7F", 2, 4), tile("SilphCo_7F", 2, 5)], rivalGone, { checkpoint, foe: "your rival" });
+        if (!won.ok) return won;
+      }
+      return yield* walkInto(world, [tile("SilphCo_11F", 5, 18), tile("SilphCo_11F", 6, 18)], [tile("SilphCo_11F", 5, 15), tile("SilphCo_11F", 6, 15)], this.done, { checkpoint, foe: "Giovanni" });
+    },
+  },
+  {
+    id: "MASTER BALL", text: "Collect the MASTER BALL from Silph Co.'s president", why: "catches anything without fail, once",
+    needs: ["SILPH CO."], sets: [0x250], done: flag(0x250),
+    *run(world, atlas) { return yield* speak(world, at(world, atlas, "SilphCo_11F", 9, 9), this.done); },
+  },
+  {
+    id: "LAPRAS", text: "Collect the LAPRAS from Silph Co.", why: "is a gift from one of the staff, and can learn SURF",
+    needs: ["SILPH CO."], sets: [0x246], done: flag(0x246),
+    // It asks about a nickname, and B is no.
+    *run(world, atlas) { return yield* speak(world, at(world, atlas, "SilphCo_7F", 0, 7), this.done); },
   },
 ];
 

@@ -132,7 +132,24 @@ export function world(meta, tiles) {
     cells.set(index, made);
     return made;
   };
-  const mapOfNode = (node) => {
+  // Having been put down on a pad is not the same as having walked onto it:
+  // the one stands there and can step off any side, the other is taken away.
+  // So a pad is two places, and the second set comes after all the tiles.
+  // There is a ROCKET on Silph Co. 5F who can only be got past by using both.
+  const landed = new Map();
+  const pads = [];
+  meta.maps.forEach((m, index) => {
+    const l = meta.layouts[m.l];
+    if (l) for (const [x, y, to, , kind] of m.w) {
+      if (kind !== 4 || to < 0) continue;
+      const node = bases[index] + y * l.w + x;
+      landed.set(node, total + pads.length);
+      pads.push(node);
+    }
+  });
+  const tileOf = (node) => (node < total ? node : pads[node - total]);
+  const mapOfNode = (id) => {
+    const node = tileOf(id);
     let lo = 0, hi = bases.length - 1;
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1;
@@ -149,26 +166,28 @@ export function world(meta, tiles) {
    * behind a door that has not opened, `moved` is things in the way that have
    * gone, and `rides` is the lifts that will run, by map index. `cut` goes
    * through trees and `take` through items on the ground, which are as solid as
-   * walls until somebody picks them up. Returns the search itself, for `travel` to read a path out of or `reach` distances.
+   * walls until somebody picks them up. `key` opens locked doors. Returns the search itself, for `travel` to read a path out of or `reach` distances.
    */
-  const search = (here, { blocked = null, avoid = null, done = null, cut = false, walls = null, moved = null, rides = null, take = false } = {}) => {
+  const search = (here, { blocked = null, avoid = null, done = null, cut = false, walls = null, moved = null, rides = null, take = false, key = false } = {}) => {
     const start = indexOf(here.map.mapGroup, here.map.mapNum);
     const first = start < 0 ? null : cellsOf(start);
     if (!first) return null;
-    const came = new Int32Array(total).fill(-1);
-    const how = new Uint8Array(total); // direction + 1, or 8 + direction through an exit
-    const far = new Uint16Array(total);
-    const height = new Uint8Array(total);
-    const from = bases[start] + here.y * first.w + here.x;
+    const size = total + pads.length;
+    const came = new Int32Array(size).fill(-1);
+    const how = new Uint8Array(size); // direction + 1, or 8 + direction through an exit
+    const far = new Uint16Array(size);
+    const height = new Uint8Array(size);
+    const under = bases[start] + here.y * first.w + here.x;
+    const from = landed.has(under) ? landed.get(under) : under;
     came[from] = from;
     height[from] = first.height(here.y * first.w + here.x);
     const queue = [from];
     let hit = -1;
     const barred = (t, j, tx, ty) => {
-      const key = `${t.m.g}/${t.m.n}:${tx},${ty}`;
-      if (walls && walls.has(key)) return true;
+      const at = `${t.m.g}/${t.m.n}:${tx},${ty}`;
+      if (walls && walls.has(at)) return true;
       const what = t.things.get(j);
-      return !!what && !(cut && what === "tree") && !(take && what === "ball") && !(moved && moved.has(key));
+      return !!what && !(cut && what === "tree") && !(take && what === "ball") && !(key && what === "lock") && !(moved && moved.has(at));
     };
     /**
      * Where a spinner leaves you. It throws you its way until something
@@ -194,7 +213,7 @@ export function world(meta, tiles) {
       const node = queue[head];
       const index = mapOfNode(node);
       const c = cellsOf(index);
-      const i = node - bases[index];
+      const i = tileOf(node) - bases[index];
       const x = i % c.w;
       const y = (i / c.w) | 0;
       if (done && done(index, x, y)) { hit = node; break; }
@@ -203,7 +222,8 @@ export function world(meta, tiles) {
         const t = cellsOf(toIndex);
         if (!t || tx < 0 || ty < 0 || tx >= t.w || ty >= t.h) return false;
         const j = ty * t.w + tx;
-        const next = bases[toIndex] + j;
+        const tile = bases[toIndex] + j;
+        const next = code >= 8 && landed.has(tile) ? landed.get(tile) : tile;
         if (came[next] !== -1) return false;
         if (toIndex !== index && avoid && avoid.has(toIndex)) return false;
         if (!forced && !t.open(j)) return false;
@@ -223,6 +243,7 @@ export function world(meta, tiles) {
 
       const warp = c.warps.get(i);
       const through = (w) => {
+        const code = 8 + (w[4] < 4 ? w[4] : 1);
         if (w[2] < 0) {
           if (!rides || !rides.has(index)) return;
           for (const [to, fx, fy] of c.m.r.f) {
@@ -236,11 +257,11 @@ export function world(meta, tiles) {
         const out = t && t.m.w[w[3]];
         if (!out) return;
         // Coming out of a door puts you on the step below it.
-        visit(w[2], out[0], out[1] + (out[4] === 5 ? 1 : 0), 8 + (w[4] < 4 ? w[4] : 1), true);
+        visit(w[2], out[0], out[1] + (out[4] === 5 ? 1 : 0), code, true);
       };
       // Landing on a ladder is not taking it: only a step onto one is, or every
       // cave mouth sends the search straight back out of the cave.
-      if (warp && node !== from && how[node] < 8 && warp[4] === 4) { through(warp); continue; }
+      if (warp && node < total && warp[4] === 4) { through(warp); continue; }
       // A mat already stood on and pressed at to no effect is crossed off, and
       // that has to hold while still standing on it.
       if (warp && warp[4] < 4 && !(blocked && blocked.has(`${c.m.g}/${c.m.n}:${x},${y}`))) through(warp);
@@ -305,7 +326,7 @@ export function world(meta, tiles) {
     const start = indexOf(here.map.mapGroup, here.map.mapNum);
     const end = mapOfNode(found.hit);
     const w = cellsOf(end).w;
-    const at = found.hit - bases[end];
+    const at = tileOf(found.hit) - bases[end];
     const target = wanted.get(`${end}:${at % w},${(at / w) | 0}`) || wanted.get(`${end}`);
     const nodes = [];
     for (let n = found.hit; n !== found.from; n = found.came[n]) nodes.push(n);
@@ -324,7 +345,7 @@ export function world(meta, tiles) {
         if (mine.m.r) ride = { x: mine.m.r.p[0], y: mine.m.r.p[1], row: mine.m.r.f.findIndex((f) => f[0] === index) };
         break;
       }
-      const i = n - bases[start];
+      const i = tileOf(n) - bases[start];
       const leg = { x: i % mine.w, y: (i / mine.w) | 0 };
       // Onto a spinner: which way to step, since where it ends says nothing.
       const d = found.how[n] - 1;
@@ -332,9 +353,16 @@ export function world(meta, tiles) {
       legs.push(leg);
       was = leg;
     }
-    // Both come out of the way when A is pressed at them.
-    const trees = legs.filter((t) => ["tree", "ball"].includes(mine.things.get(t.y * mine.w + t.x)));
-    return { tiles: legs, press, to, ride, steps: nodes.length, target, trees };
+    // The exit, if it is a pad or a ladder, which takes whoever walks onto it.
+    let pad = null;
+    if (press !== null) {
+      const kind = (t) => { const w = mine.warps.get(t.y * mine.w + t.x); return w ? w[4] : -1; };
+      if (legs.length && kind(was) === 4) pad = { x: was.x, y: was.y };
+    }
+    // All of these come out of the way when A is pressed at them.
+    const gone = (t) => !!options.moved && options.moved.has(`${mine.m.g}/${mine.m.n}:${t.x},${t.y}`);
+    const trees = legs.filter((t) => ["tree", "ball", "lock"].includes(mine.things.get(t.y * mine.w + t.x)) && !gone(t));
+    return { tiles: legs, press, to, ride, pad, steps: nodes.length, target, trees };
   };
 
   /** The whole search, to ask about any tile: `steps(index, x, y)` is how far
@@ -346,7 +374,9 @@ export function world(meta, tiles) {
       const c = cellsOf(index);
       if (!c || x < 0 || y < 0 || x >= c.w || y >= c.h) return -1;
       const n = bases[index] + y * c.w + x;
-      return found.came[n] === -1 ? -1 : found.far[n];
+      const l = landed.get(n);
+      const by = [n, l].filter((k) => k !== undefined && found.came[k] !== -1).map((k) => found.far[k]);
+      return by.length ? Math.min(...by) : -1;
     };
     const entered = new Map();
     const any = (index) => {

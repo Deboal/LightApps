@@ -109,6 +109,31 @@ check("and is ordinary floor once it has been", go(b2(2, 4), { ...floor4, x: 19,
   check("one that can be walked round is, and none is walked through unawares", round > 20 && !blind, `${round} round, ${through} picked up, ${blind} unawares`);
 }
 
+// -- Silph Co.: a guard, locked doors, and pads
+const saffron = spot("SaffronCity", 33, 33);
+const five = map("SilphCo_5F");
+const OPEN = [0x2a6, 0x23c]; // TEA given, Mr. Fuji rescued
+check("'fight SABRINA' works out the whole of it", steps(plan([{ do: "fight", trainer: "SABRINA" }])).join() === "TEA,ROCKET HIDEOUT,LIFT KEY,SILPH SCOPE,MR. FUJI,CARD KEY,SILPH CO.,fight");
+check("the guard keeps the door until Mr. Fuji is back", !go(saffron, map("SilphCo_1F"), [0x2a6]) && !!go(saffron, map("SilphCo_1F"), OPEN));
+check("the CARD KEY can be got without one", !!go(saffron, { ...five, x: 21, y: 21 }, OPEN));
+const locked = go(spot("SilphCo_11F", 5, 18), { ...map("SilphCo_11F"), x: 5, y: 15 }, OPEN);
+const opened = go(spot("SilphCo_11F", 5, 18), { ...map("SilphCo_11F"), x: 5, y: 15 }, OPEN, [355]);
+check("the boardroom cannot be reached without the key", !locked);
+check("and with it the door is something to press A at", opened && opened.trees.length > 0);
+check("a door already opened is only floor", go(spot("SilphCo_11F", 5, 18), { ...map("SilphCo_11F"), x: 5, y: 15 }, [...OPEN, 0x28d]).trees.length === 0);
+check("Sabrina's Gym waits for Team Rocket to go", !go(saffron, map("SaffronCity_Gym"), OPEN) && !!go(saffron, { ...map("SaffronCity_Gym"), x: 14, y: 12 }, [...OPEN, 0x3e]));
+const maze = go(spot("SaffronCity_Gym", 14, 20), { ...map("SaffronCity_Gym"), x: 14, y: 12 }, [...OPEN, 0x3e]);
+check("her maze is a string of pads, each one leg", maze && maze.pad && maze.to.name === "SaffronCity_Gym", JSON.stringify(maze && maze.pad));
+check("and can be walked out of again", !!go(spot("SaffronCity_Gym", 14, 12), map("SaffronCity"), [...OPEN, 0x3e]));
+{
+  // A ROCKET stands in the one gap on 5F. The pad beside him goes to 9F, and
+  // back again onto his far side.
+  const key = `${five.mapGroup}/${five.mapNum}`;
+  const past = go(spot("SilphCo_5F", 9, 19), { ...five, x: 21, y: 21 }, OPEN, [], { blocked: new Set([`${key}:9,20`]) });
+  check("somebody in the only gap is got round by a pad and back", past && past.pad && past.pad.x === 10 && past.pad.y === 20, `${past && past.steps} steps`);
+  check("standing on a pad is not being taken by it", go(spot("SilphCo_5F", 10, 20), { ...five, x: 21, y: 21 }, OPEN).pad === null);
+}
+
 // -- ghosts
 const fightAs = (battle) => {
   const big = { ...CUTTER, level: 60, hp: 100, maxHp: 100 };

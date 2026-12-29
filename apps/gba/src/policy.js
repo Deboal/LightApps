@@ -142,8 +142,11 @@ const firstMove = (mon) => {
  * but the result: a move that was chosen and cost no PP did not happen, and
  * something else is tried until one does.
  *
- * Sleep and paralysis look the same from here and lose nothing by it. When
- * every move has been turned down the list is forgotten and it starts again.
+ * No turn passes over a move that was turned down. One does over a turn spent
+ * paralysed, asleep or flinching, which cost no PP either, and for a while
+ * that sent a CHARIZARD to EMBER every time it was paralysed. `turn` is the
+ * game's own count of them. When every move has been turned down the list is
+ * forgotten and it starts again.
  */
 export function movePicker() {
   const refused = new Set();
@@ -151,9 +154,10 @@ export function movePicker() {
   let paid = null;
   let chosen = null;
   let left = false;
+  let at = null;
   return {
     /** The best move the game has not just turned down. */
-    pick(mon, foe = null) {
+    pick(mon, foe = null, turn = null) {
       const moves = movesOf(mon);
       if (!moves) return null;
       const pp = moves.map((m) => m.pp).join();
@@ -162,10 +166,12 @@ export function movePicker() {
         chosen = null;
         who = mon.record.personality;
         paid = pp;
-      } else if (left && chosen !== null) {
+      } else if (left && chosen !== null && turn === at) {
         refused.add(chosen);
         chosen = null;
       }
+      if (turn !== at) refused.clear();
+      at = turn;
       left = false;
       const open = { ...mon, record: { ...mon.record, moves: moves.map((m, i) => (refused.has(i) ? { ...m, pp: 0 } : m)) } };
       const best = bestMove(open, foe);
@@ -986,7 +992,7 @@ export function runner(policy, route = null, world = null) {
 
         // Choosing a move, now that the game will say which menu is up.
         if (battle && battle.menu === "move") {
-          const want = picker.pick(fighter, fight && fight.foe);
+          const want = picker.pick(fighter, fight && fight.foe, battle.turn);
           if (want) {
             const step = cursorStep(battle.cursor, want.index);
             if (step) {

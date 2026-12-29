@@ -18,6 +18,7 @@ const small = { fontSize: 12, lineHeight: 1.5 };
 const GROUND = {
   wall: ["#15151f", "#15151f"], open: ["#5b6178", "#2b2d3a"], grass: ["#3f8f5a", "#234433"],
   door: ["#d9dce8", "#5a5d6b"], ledge: ["#8a7350", "#463d30"],
+  lock: ["#8f7bd9", "#4a4170"], shut: ["#15151f", "#15151f"],
   tree: ["#1f6b3a", "#1f6b3a"], rock: ["#7a6a5a", "#4a4138"], boulder: ["#7a6a5a", "#4a4138"], snorlax: ["#3d6f8f", "#3d6f8f"],
 };
 /** Marks differ in shape as well as colour. */
