@@ -85,7 +85,11 @@ export function prepare(plan, { state, world, atlas }) {
   const steps = [];
   const doing = [];
   const first = (goals) => {
-    for (const goal of goals) if (!doing.includes(goal)) { doing.push(goal); steps.push({ do: "story", goal: goal.id }); }
+    for (const goal of goals) if (!doing.includes(goal)) {
+      doing.push(goal);
+      // "Beat Koga" is a fight and a badge the sea wants. Once is enough.
+      if (steps.some((s) => s.do === "fight" && plainName(s.trainer) === plainName(goal.id))) continue;
+       steps.push({ do: "story", goal: goal.id }); }
   };
   for (const step of plan.steps) {
     if (step.do === "story" && goalOf(step.goal)) { first(chainTo(goalOf(step.goal), state)); continue; }
@@ -178,6 +182,28 @@ export function damage(before, party, notes = []) {
     if (now.record.heldItem && now.record.heldItem !== was.item) return `${was.mon.name} is holding something it was not given`;
   }
   return null;
+}
+
+/**
+ * The same for a step that was asked to make room and teach somebody: what it
+ * did beyond putting one in the PC and giving up one move, in words, or null.
+ */
+export function overswapped(before, state) {
+  const { party, storage } = state;
+  if (!party || party.some((m) => !m.record)) return null;
+  const gone = before.filter((was) => slotOfMon(party, was.mon, -1) < 0);
+  if (gone.length > 1) return `${gone.map((g) => g.mon.name).join(" and ")} are not in the party any more`;
+  if (party.length < before.length) return "the party is one short";
+  if (gone.length && storage && !storage.mons.some((m) => m.species === gone[0].mon.record.species)) return `${gone[0].mon.name} is not in the PC either`;
+  let forgotten = 0;
+  for (const was of before) {
+    const now = party[slotOfMon(party, was.mon, -1)];
+    if (!now) continue;
+    const moves = now.record.moves.map((v) => v.id);
+    forgotten += was.moves.filter((id) => id && !moves.includes(id)).length;
+    if (now.record.heldItem && now.record.heldItem !== was.item) return `${was.mon.name} is holding something it was not given`;
+  }
+  return forgotten > 1 ? "more than one move was lost" : null;
 }
 
 /**
@@ -462,7 +488,10 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
       }
       const good = went(step, state, result);
       bank();
-      const broken = damage(before, party, notes);
+      // One step puts somebody in the PC and gives up a move, and says so. One
+      // of each is what was agreed to, and no more.
+      const swaps = step.do === "story" && goalOf(step.goal) && goalOf(step.goal).swaps;
+      const broken = swaps ? overswapped(before, state) : damage(before, party, notes);
       // Losing costs half the money and wakes up somewhere else. The game was
       // marked before the step began, so it never has to have happened.
       const lost = !!result.lost;

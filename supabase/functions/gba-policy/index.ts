@@ -194,7 +194,7 @@ const Plan = z.object({
 const PLAN_SYSTEM = `You turn a player's request into a short list of steps that a program carries out in their game of Pokemon FireRed or LeafGreen while they are away.
 
 The program can do exactly these things:
-- go: walk to a named place, fighting or running from what it meets. It cuts down trees on the way when the party can, and the lists below already allow for that.
+- go: walk to a named place, fighting or running from what it meets. It cuts down trees and crosses water on the way when the party can, and the lists below already allow for that.
 - heal: walk to the nearest Pokemon Center and heal everyone.
 - lead: put a party member first.
 - train: put a party member first and fight wild Pokemon until it reaches a level. It travels to the grass, heals when it needs to and returns, all without separate steps.
@@ -206,7 +206,7 @@ The program can do exactly these things:
 - fight: walk to a trainer who has not been beaten, Gym Leaders included, and beat them. It heals first, leads with whoever suits, heals on the way when worn down, and if it loses the game is put back to before the battle. In a battle it uses potions from the bag, so for a hard one a buy of a few SUPER POTIONs or better first is worth it when there is money. If it loses it buys potions by itself with up to a quarter of the money, and if it keeps losing it trains a little and tries again.
 - story: do one of the parts of the story listed below. It does whatever has to come first by itself, so name only the part that was asked for.
 
-It cannot do anything else. It cannot give a Pokemon something to hold, teach a TM, sell, use Surf, Strength, Fly or any other field move but Cut, do any part of the story that is not in the story list, trade, or get anything out of the PC.
+It cannot do anything else. It cannot give a Pokemon something to hold, teach a TM (the story step for SURF is the one exception), sell, use Strength, Fly or any other field move but Cut and Surf, do any part of the story that is not in the story list, trade, or get anything out of the PC except somebody to SURF on, which that same step sees to.
 
 Use the fewest steps that do what was asked. Do not add a go, heal or lead before a train, catch, pickup, buy, fight or story, since those already include it, unless the player asked for it.
 
@@ -218,7 +218,7 @@ When training, prefer a place whose wild Pokemon are near or a little below the 
 
 EVs: a Pokemon can hold 510 in all and 252 is a full stat. Nothing takes them back, so do not plan more than it has left. When asked to train EVs without a stat, choose the one or two that suit its species and moves. IVs are fixed at birth: if asked to raise them, say so in cannot.
 
-Badges: getting one means a fight step with its Gym Leader. "The next badge" is the first Leader listed as not beaten who can be reached now or after some of the story. For one who can be reached after some of the story, give only the fight: the program puts the story steps in before it, and a go to somewhere the story opens works the same way. Do say in the summary that the story comes first. If the party would struggle, say by level and type, put a train step before it for the Pokemon that will do the work, to a level a little above the Leader's highest. If no unbeaten Leader can be reached even then, say in cannot what is in the way, using the list of what blocks the player.
+Badges: getting one means a fight step with its Gym Leader. "The next badge" is the first Leader listed as not beaten who can be reached now or after some of the story. For one who can be reached after some of the story, give only the fight: the program puts the story steps in before it, and a go to somewhere the story opens works the same way. Do say in the summary that the story comes first. If the party would struggle, say by level and type, put a train step before it for the Pokemon that will do the work, to a level a little above the Leader's highest. Giovanni in Viridian City takes on only somebody with the other seven badges, so for him, or for every badge, give a fight for each Leader not yet beaten and his last, with place ViridianCity_Gym. If no unbeaten Leader can be reached even then, say in cannot what is in the way, using the list of what blocks the player.
 
 Money is limited: do not plan to spend more than there is.
 
@@ -265,7 +265,7 @@ function describe(body: Record<string, unknown>): string {
     if (badges.length) {
       lines.push("", "Badges:", ...badges.map((b) =>
         `- ${text(b.name)}, from ${text(b.from)}: ` +
-        (b.have ? "have it" : `not yet. ${b.reachable ? "Reachable now" : Array.isArray(b.after) && b.after.length ? `Reachable after ${b.after.slice(0, 12).map((a) => text(a)).join(", then ")}` : "Not reachable"}. ${text(b.leader)} has ${text(b.team, 200)}`)));
+        (b.have ? "have it" : `not yet. ${b.reachable ? "Reachable now" : Array.isArray(b.after) && b.after.length ? `Reachable after ${b.after.slice(0, 30).map((a) => text(a)).join(", then ")}` : "Not reachable"}. ${text(b.leader)} has ${text(b.team, 200)}`)));
     }
     const lined = (title: string, rows: string[]) => { if (rows.length) lines.push("", title, ...rows); };
     lined(`In the bag, with ${Number(body.money ?? 0)} money:`, list(body.bag, 45).map((i) => `- ${text(i.name)} x${Number(i.count)}${i.usable ? " (usable)" : ""}`));

@@ -95,6 +95,16 @@ const WANTED = {
   Task_HandleChooseMonInput: "the party screen is waiting for a choice",
   Task_HandleReplaceMoveYesNoInput: "delete a move to make room? -- the third copy of that question, outside battle",
   Task_HandleStopLearningMoveYesNoInput: "stop trying to learn it?",
+  gPokemonStoragePtr: "the PC's boxes: which is open, and then fourteen of thirty eighty-byte records",
+  sCursorArea: "where the storage screen's cursor is: 0 a box, 1 the party, 2 the box's name, 3 the buttons",
+  sCursorPosition: "and which one of those",
+  sTMCaseStaticResources: "the TM CASE's list: row at +8 and scroll at +10",
+  Task_PCMainMenu: "WITHDRAW / DEPOSIT / MOVE",
+  Task_PokeStorageMain: "the storage screen is waiting",
+  Task_OnSelectedMon: "somebody in the storage screen has been picked, and what to do with them is being asked",
+  Task_DepositMenu: "which box to put them in",
+  Task_HandleListInput: "the TM CASE is waiting for a choice",
+  Task_ContextMenu_HandleInput: "USE / GIVE / EXIT, for the machine chosen",
   Task_YesNoMenu_HandleInput: "somebody in the field asked yes or no",
   Task_MultichoiceMenu_HandleInput: "somebody in the field offered a list, such as an elevator's floors",
   // Which screen is up, by the function drawing it.
@@ -115,6 +125,7 @@ const CODE = new Set([
   "Task_ShopMenu", "Task_BuyMenu", "Task_BuyHowManyDialogueHandleInput", "Task_HandleChooseMonInput",
   "Task_HandleReplaceMoveYesNoInput", "Task_HandleStopLearningMoveYesNoInput",
   "Task_YesNoMenu_HandleInput", "Task_MultichoiceMenu_HandleInput",
+  "Task_PCMainMenu", "Task_PokeStorageMain", "Task_OnSelectedMon", "Task_DepositMenu", "Task_HandleListInput", "Task_ContextMenu_HandleInput",
 ]);
 
 /** ROM data rather than code: differs per build like code does, but nothing

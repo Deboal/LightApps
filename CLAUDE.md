@@ -178,7 +178,8 @@ autoplayer cannot go.
 - What a player can get past is `access(world, state)` in `journey.js`: closed
   story gates (the `GATES` table, each with the flag that opens it and what it
   wants), whether trees can be cut, barriers that fall when somebody is beaten,
-  sleepers that have been woken, and lifts that will run. Pass it to every route question.
+  sleepers that have been woken, lifts that will run, tiles that turn with a
+  flag, and whether there is somebody to surf on. Pass it to every route question.
   A new ability belongs there and nowhere else.
 - `evs.js` has the effort and IV arithmetic, checked against stats read off a
   real cartridge. The game banks effort after a battle and adds it to the
@@ -241,6 +242,15 @@ write the row; nothing else lists them.
   landed on, which does not. One ROCKET can only be got past by using both.
 - Doors that a map shuts until a flag is set come out of the scripts with the
   flag (`doorsOf` in `gen-world.mjs`), as something to press A at with the key.
+- One switch turns four floors of Pokémon Mansion inside out. `switches.js`
+  searches over statues and which way the switch lies, in and out again; which
+  to press is not written down anywhere.
+- **While the PC is open the party cannot be read**: the game leaves its count
+  alone until it closes. `boxes.js` judges by who is in the boxes. Asking the
+  party "has it worked yet?" once put three Pokémon away for one.
+- A step that is meant to change the party (`swaps`) is still checked: one into
+  the PC and one move given up, or the game is put back (`overswapped`).
+- `state.storage` is the PC, readable from anywhere, and never decoded twice.
 - Running from the ghost Marowak only brings it back, so the rule about not
   bothering with the weak does not apply to it (`battle.ghost`).
 

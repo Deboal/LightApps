@@ -84,6 +84,14 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
       const out = all[state.battle.active];
       if (!state.battle.trainer && out && state.fight.foe.level + 12 < out.level) running = true;
     }
+    // The Safari Zone has no fighting in it. RUN is always the answer and it
+    // always works; A anywhere else throws a ball. B by turns with it, for the
+    // text in front of the menu, since B does nothing to the menu itself.
+    if (state.battle && state.battle.safari) {
+      const turn = ((frame / 20) | 0) % 2;
+      state = yield frame % 20 < 4 ? (turn ? cursorStep(state.battle.action, 3) || BTN.A : BTN.B) : 0;
+      continue;
+    }
     const answer = learnKeys(state, on);
     if (answer !== null) { state = yield answer; continue; }
     const dose = nurse ? nurse.keys(state, frame) : null;
@@ -153,6 +161,25 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
   return { ok: false, reason: "a battle would not end" };
 }
 
+/** From the shore onto the water in front. `tile` says which way it is. */
+function* launch(tile) {
+  yield* settle(8);
+  yield* face(tile.launch);
+  const asked = yield* pressUntil(["yesNo"], { limit: 300 });
+  if (!asked.ok) { yield* hearOut(); return { ok: false }; }
+  const yes = yield* choose(0);
+  if (!yes.ok) return yes;
+  let quiet = 0;
+  for (let i = 0; i < 60 * 15; i++) {
+    const state = yield beat(i, { on: 4, cycle: 24 }) ? BTN.B : 0;
+    if (state.inBattle) return { ok: false, battle: true };
+    const there = state.position && state.position.x === tile.x && state.position.y === tile.y && state.fieldLocked !== true;
+    quiet = there ? quiet + 1 : 0;
+    if (quiet > 12) return { ok: true };
+  }
+  return { ok: false };
+}
+
 /**
  * Walk a planned path, checking every step.
  *
@@ -219,6 +246,15 @@ export function* walkPath(tiles, { patience = PATIENCE, onStep = null, trees = [
       state = yield 0;
       continue;
     }
+    // Onto the water: face it, press A, and yes. The game does the hop.
+    if (next.launch !== undefined && !(here.x === next.x && here.y === next.y)) {
+      const off = yield* launch(next);
+      if (off.battle) { state = yield 0; continue; }
+      if (!off.ok) return { ok: false, reason: `blocked heading to ${next.x},${next.y}`, at: here, blocked: next };
+      tries = 0;
+      state = yield 0;
+      continue;
+    }
     // A spinner. One press gets on, and then nothing is pressed until it has
     // let go, which is the only time the tile underneath means anything.
     if (next.slide !== undefined) {
@@ -264,6 +300,7 @@ const FLAG_HIDEOUT_OPEN = 0x26d;
 const FLAG_LIFT = 0x2a5;
 const SILPH_SCOPE = 359;
 const CARD_KEY = 355;
+const SURF = 57;
 const flagged = (id) => (s) => !!s.flag && s.flag(id);
 
 const TEA = { what: "a thirsty guard", story: "TEA", needs: ["TEA, from an old woman in Celadon City"], open: (s) => s.tea };
@@ -273,6 +310,7 @@ const GATES = {
   ViridianCity_Gym: { what: "a locked Gym", needs: ["the other seven badges"], open: (s) => (s.badges & 0x7e) === 0x7e },
   CinnabarIsland_Gym: { what: "a locked Gym", needs: ["the SECRET KEY, from the Pokémon Mansion"], open: flagged(FLAG_SECRET_KEY) },
   SaffronCity_Gym: { what: "Team Rocket", story: "SILPH CO.", needs: ["them driven out of Silph Co."], open: flagged(FLAG_ROCKETS_GONE) },
+  SafariZone_Center: { what: "the Safari Zone's turnstile", needs: ["₽500 at the gate, for as long as a visit lasts"], story: "HM SURF", open: flagged(0x800) },
   SilphCo_1F: { what: "a security guard", needs: ["Mr. Fuji rescued, after which he nods off"], story: "MR. FUJI", open: flagged(0x23c) },
   RocketHideout_B1F: { what: "a hidden staircase", story: "ROCKET HIDEOUT", needs: ["the switch behind a poster in the Game Corner"], open: flagged(FLAG_HIDEOUT_OPEN) },
   // Not a wall: ghosts, from here up, that nothing can touch.
@@ -313,6 +351,11 @@ export const canCut = (state) =>
   !!state && !!(state.badges & 2) &&
   (state.party || []).some((mon) => mon.record && mon.record.moves.some((m) => m.id === 15));
 
+/** Whether there is somebody to surf on, and the fifth badge to be let. */
+export const canSurf = (state) =>
+  !!state && !!(state.badges & 16) && (!!state.surfs ||
+  (state.party || []).some((mon) => mon.record && mon.record.moves.some((m) => m.id === SURF)));
+
 /** What this player can and cannot get past, as options for a route search. */
 export function access(world, state) {
   const find = (name) => world.meta.maps.findIndex((m) => m.name === name);
@@ -322,8 +365,12 @@ export function access(world, state) {
   for (const [name, tiles, flags] of BARRIERS) if (!flags.every(has)) for (const [x, y] of tiles) walls.add(key(name, x, y));
   const moved = new Set(SLEEPERS.filter((s) => has(s[3])).map(([name, x, y]) => key(name, x, y)));
   for (const m of world.meta.maps) for (const [x, y, what, gone] of m.o || []) if (gone && has(gone)) moved.add(`${m.g}/${m.n}:${x},${y}`);
+  // A tile that turns with a flag: closed ones are walls once it is set, and
+  // open ones are a way through.
+  const floors = new Set();
+  for (const m of world.meta.maps) for (const [x, y, turned, open] of m.v || []) if (has(turned)) (open ? floors : walls).add(`${m.g}/${m.n}:${x},${y}`);
   const rides = new Set(Object.entries(LIFTS).filter(([, runs]) => state && runs(state)).map(([name]) => find(name)));
-  return { avoid: closedTo(world, state), cut: canCut(state), walls, moved, rides, take: true, key: !!state && !!state.has && state.has(CARD_KEY) };
+  return { avoid: closedTo(world, state), cut: canCut(state), walls, moved, rides, floors, surf: canSurf(state), take: true, key: !!state && !!state.has && state.has(CARD_KEY) };
 }
 
 /** Turn to face a direction. A press shorter than a step turns on the spot. */
@@ -446,6 +493,9 @@ export function* goTo(world, target, { hops = 24, patience = PATIENCE, careful =
     for (const at of story) if (!pass.avoid.has(at)) shut.delete(at);
     able.cut = able.cut || pass.cut;
     able.key = able.key || pass.key;
+    able.surf = able.surf || pass.surf;
+    // These come and go, so they are as they are now -- in a frame that reads.
+    if (state.badges || !able.floors) able.floors = pass.floors;
     for (const at of able.walls) if (!pass.walls.has(at)) able.walls.delete(at);
     for (const at of pass.moved) able.moved.add(at);
     for (const at of pass.rides) able.rides.add(at);

@@ -11,12 +11,20 @@
 // Giovanni and not the LIFT KEY as well.
 
 import { approach, fight, ready, seeThrough, speak, walkInto } from "./actions.js";
-import { access, choose, hearOut, pressUntil } from "./journey.js";
-import { settle } from "./drive.js";
+import { bringIn, surferFor, teach } from "./boxes.js";
+import { access, canSurf, choose, goSafely, goTo, hearOut, pressUntil } from "./journey.js";
+import { BTN } from "./buttons.js";
+import { hold, settle } from "./drive.js";
+import { pressing } from "./switches.js";
 
 const LIFT_KEY = 356;
 const SILPH_SCOPE = 359;
 const CARD_KEY = 355;
+const HM_SURF = 341;
+const MOVE_SURF = 57;
+const SAFARI = 0x800;
+const SWITCH = 0x26c;
+const SECRET_KEY = 0x1a8;
 
 /** Somebody or something on a named map, as a row of the atlas if it is in
  *  there and as a bare position if it is not. */
@@ -38,6 +46,54 @@ function* beat(world, foes, checkpoint) {
 }
 
 const flag = (id) => (s) => !!s.flag && s.flag(id);
+
+/** The nearest yes-or-no, answered. `row` is 0 for yes and 1 for no. */
+function* reply(row) {
+  const asked = yield* pressUntil(["yesNo"], { limit: 1200 });
+  if (!asked.ok) { yield* hearOut(); return { ok: false, reason: "the question never came" }; }
+  return yield* choose(row);
+}
+
+/** Out of the Safari Zone by the gate, which asks if you are sure, and where
+ *  B would send you back in. */
+function* leaveSafari(world, gate) {
+  const inSafari = flag(SAFARI);
+  for (let attempt = 0; attempt < 4 && inSafari(yield* settle(10)); attempt++) {
+    const out = yield* goTo(world, { ...gate, x: 26, y: 29 });
+    if (!out.ok) { yield* settle(60); continue; }
+    yield* hold(BTN.DOWN, 40);
+    const yes = yield* reply(0);
+    if (!yes.ok) continue;
+    const seen = yield* seeThrough();
+    if (!seen.ok) return seen;
+  }
+  return inSafari(yield* settle(10)) ? { ok: false, reason: "could not get out of the Safari Zone" } : { ok: true };
+}
+
+/** Everything in Pokémon Mansion that works the switch. */
+const STATUES = [["PokemonMansion_1F", 5, 5], ["PokemonMansion_2F", 2, 16], ["PokemonMansion_3F", 12, 5], ["PokemonMansion_B1F", 24, 29], ["PokemonMansion_B1F", 27, 5]];
+
+/** Get to one of `targets`, pressing whatever has to be pressed on the way. */
+function* byTheSwitches(world, atlas, targets) {
+  const statues = STATUES.map(([name, x, y]) => { const t = at(world, atlas, name, x, y); return { mapGroup: t.mapGroup, mapNum: t.mapNum, x, y }; });
+  for (let turn = 0; turn < 12; turn++) {
+    const state = yield* settle(10);
+    const way = pressing(world, state, targets, statues, SWITCH);
+    if (!way) return { ok: false, reason: "there is no way through the Mansion from here" };
+    if (!way.press.length) return yield* goSafely(world, targets);
+    const was = state.flag(SWITCH);
+    const met = yield* approach(world, { ...way.press[0], kind: "person" });
+    if (!met.ok) return met;
+    if (!met.battle) { const yes = yield* reply(0); if (!yes.ok) continue; }
+    const seen = yield* seeThrough();
+    if (!seen.ok) return seen;
+    if ((yield* settle(10)).flag(SWITCH) === was) yield* settle(30);
+  }
+  return { ok: false, reason: "the switches went round in circles" };
+}
+
+/** Blaine's six machines: where each is, its flag, and the row of the answer. */
+const QUIZ = [[22, 10, 0x265, 0], [15, 2, 0x267, 1], [13, 10, 0x268, 1], [13, 17, 0x269, 1], [1, 18, 0x26a, 0], [1, 10, 0x26b, 1]];
 
 export const STORY = [
   {
@@ -142,6 +198,102 @@ export const STORY = [
     // It asks about a nickname, and B is no.
     *run(world, atlas) { return yield* speak(world, at(world, atlas, "SilphCo_7F", 0, 7), this.done); },
   },
+  {
+    id: "KOGA", text: "Beat Koga, whose badge lets Pokémon SURF", why: "lets a Pokémon SURF outside a battle",
+    needs: ["SNORLAX"], sets: [0x824], badge: 16, done: (s) => !!(s.badges & 16),
+    *run(world, atlas, checkpoint) { return yield* fight(world, at(world, atlas, "FuchsiaCity_Gym", 7, 13), { checkpoint }); },
+  },
+  {
+    id: "HM SURF", text: "Get the SURF machine from the Safari Zone", why: "is what teaches a Pokémon to SURF",
+    needs: ["SNORLAX"], sets: [0x239], done: (s) => flag(0x239)(s) && !flag(SAFARI)(s),
+    *run(world, atlas) {
+      const centre = at(world, atlas, "SafariZone_Center", 26, 29);
+      const gate = at(world, atlas, "FuchsiaCity_SafariZone_Entrance", 4, 4);
+      for (let visit = 0; visit < 3 && !flag(0x239)(yield* settle(10)); visit++) {
+        const state = yield* settle(10);
+        if (!flag(SAFARI)(state)) {
+          if (state.bag && state.bag.money < 500) return { ok: false, final: true, reason: "the Safari Zone costs ₽500 and there is not that much" };
+          const well = yield* ready(world);
+          if (!well.ok) return well;
+          const there = yield* goSafely(world, { mapGroup: gate.mapGroup, mapNum: gate.mapNum, x: 4, y: 4 });
+          if (!there.ok) return there;
+          // The turnstile stops whoever walks up to it and asks for the money.
+          yield* hold(BTN.UP, 30);
+          const yes = yield* reply(0);
+          if (!yes.ok) return yes;
+          const seen = yield* seeThrough();
+          if (!seen.ok) return seen;
+          yield* settle(60);
+        }
+        // Three hundred steps of the six hundred a visit is good for. Being
+        // called back early is another visit and not a failure.
+        const got = yield* speak(world, at(world, atlas, "SafariZone_SecretHouse", 6, 5), flag(0x239));
+        if (got.lost) return got;
+      }
+      if (!flag(0x239)(yield* settle(10))) return { ok: false, reason: "did not get as far as the Secret House" };
+      return yield* leaveSafari(world, { mapGroup: centre.mapGroup, mapNum: centre.mapNum });
+    },
+  },
+  {
+    id: "SURF", text: "Teach somebody SURF", why: "opens the sea, and with it Cinnabar Island",
+    needs: (s) => (surferFor(s) ? ["KOGA", "HM SURF"] : ["KOGA", "HM SURF", "LAPRAS"]),
+    sets: [], surfs: true, swaps: true, done: canSurf,
+    *run(world, atlas) {
+      let who = surferFor(yield* settle(10));
+      if (!who) return { ok: false, final: true, reason: "nobody in the party or the PC can learn SURF" };
+      let left = null;
+      if (!who.mon) {
+        const out = yield* bringIn(world, who.species);
+        if (!out.ok) return out;
+        left = out.left;
+        who = surferFor(yield* settle(10));
+        if (!who || !who.mon) return { ok: false, reason: "they did not come out of the PC" };
+      }
+      const taught = who.ready ? { ok: true } : yield* teach(atlas, HM_SURF, MOVE_SURF, who.mon);
+      if (!taught.ok) return taught;
+      return { ok: true, reason: `${left ? `${left} went to the PC to make room. ` : ""}${who.mon.name} learned SURF${taught.gave ? ` in place of ${taught.gave}` : ""}.` };
+    },
+  },
+  {
+    id: "SECRET KEY", text: "Get the SECRET KEY from Pokémon Mansion", why: "unlocks Blaine's Gym",
+    needs: ["SURF"], sets: [SECRET_KEY], done: flag(SECRET_KEY),
+    *run(world, atlas) {
+      const well = yield* ready(world);
+      if (!well.ok) return well;
+      const key = at(world, atlas, "PokemonMansion_B1F", 5, 7);
+      const door = yield* goSafely(world, { mapGroup: at(world, atlas, "PokemonMansion_1F", 8, 31).mapGroup, mapNum: at(world, atlas, "PokemonMansion_1F", 8, 31).mapNum });
+      if (!door.ok) return door;
+      const beside = [[5, 8], [4, 7], [6, 7], [5, 6]].filter(([x, y]) => world.gridOf(key.mapGroup, key.mapNum).at(x, y)).map(([x, y]) => ({ mapGroup: key.mapGroup, mapNum: key.mapNum, x, y }));
+      if (!this.done(yield* settle(10))) {
+        const there = yield* byTheSwitches(world, atlas, beside);
+        if (!there.ok) return there;
+        const got = yield* speak(world, key, this.done);
+        if (!got.ok) return got;
+      }
+      // And out again, which the doors have opinions about too.
+      const island = at(world, atlas, "CinnabarIsland", 8, 4);
+      return yield* byTheSwitches(world, atlas, [{ mapGroup: island.mapGroup, mapNum: island.mapNum }]);
+    },
+  },
+  {
+    id: "BLAINE'S QUIZ", text: "Answer the quizzes in Blaine's Gym", why: "opens the way to Blaine",
+    needs: ["SECRET KEY"], sets: QUIZ.map((q) => q[2]), done: (s) => QUIZ.every((q) => flag(q[2])(s)),
+    *run(world, atlas) {
+      const well = yield* ready(world);
+      if (!well.ok) return well;
+      for (const [x, y, answered, answer] of QUIZ) {
+        for (let attempt = 0; attempt < 4 && !flag(answered)(yield* settle(10)); attempt++) {
+          const met = yield* approach(world, { ...at(world, atlas, "CinnabarIsland_Gym", x, y), kind: "person", done: flag(answered) });
+          if (!met.ok) return met;
+          if (!met.already && !met.battle) yield* reply(answer);
+          const seen = yield* seeThrough();
+          if (!seen.ok) return seen;
+        }
+        if (!flag(answered)(yield* settle(10))) return { ok: false, reason: "one of the quiz machines would not have it" };
+      }
+      return { ok: true };
+    },
+  },
 ];
 
 const plain = (s) => String(s || "").toUpperCase().replace(/É/g, "E").replace(/[^A-Z0-9]/g, "");
@@ -154,7 +306,7 @@ export function chainTo(goal, state) {
   const out = [];
   const visit = (g) => {
     if (out.includes(g) || g.done(state)) return;
-    g.needs.forEach((n) => visit(goalOf(n)));
+    (typeof g.needs === "function" ? g.needs(state) : g.needs).forEach((n) => visit(goalOf(n)));
     out.push(g);
   };
   visit(goal);
@@ -167,6 +319,8 @@ export function supposing(state, goals) {
   const things = new Set(goals.flatMap((g) => g.has || []));
   return {
     ...state,
+    badges: goals.reduce((b, g) => b | (g.badge || 0), state.badges),
+    surfs: state.surfs || goals.some((g) => g.surfs),
     tea: state.tea || sets.has(0x2a6),
     flag: (id) => sets.has(id) || (!!state.flag && state.flag(id)),
     has: (id) => things.has(id) || (!!state.has && state.has(id)),

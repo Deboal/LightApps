@@ -47,6 +47,22 @@ export function moveToForget(moves, newId) {
   return worst;
 }
 
+/**
+ * What to give up for a move that has been asked for: SURF, to cross the sea.
+ *
+ * Something always goes, so it is the least use in a fight, and never another
+ * field move, which the game would refuse anyway.
+ */
+export function moveToSpare(moves) {
+  let worst = -1;
+  (moves || []).forEach((move, i) => {
+    const old = MOVES[move.id];
+    if (!move.id || !old || FIELD.has(old.n)) return;
+    if (worst < 0 || old.p < MOVES[moves[worst].id].p) worst = i;
+  });
+  return worst;
+}
+
 /** What was decided about a move, in words, for the log. */
 export function learnNote(learn, party) {
   const mon = party && party[learn.slot];
@@ -61,7 +77,7 @@ export function learnNote(learn, party) {
  * The buttons for a learn-a-move question, or null when none is up.
  * `on` is the down half of the caller's tapping rhythm.
  */
-export function learnKeys(state, on) {
+export function learnKeys(state, on, { must = false } = {}) {
   const learn = state && state.learn;
   if (!learn) return null;
   const mon = state.party && state.party[learn.slot];
@@ -70,9 +86,9 @@ export function learnKeys(state, on) {
   // did not decode this frame is waited out.
   if (learn.prompt === "wait" || (!moves && learn.prompt !== "stop")) return 0;
   if (!on) return 0;
-  const at = moves ? moveToForget(moves, learn.move) : -1;
+  const at = !moves ? -1 : must ? moveToSpare(moves) : moveToForget(moves, learn.move);
   if (learn.prompt === "forget") return at < 0 ? BTN.B : BTN.A;
-  if (learn.prompt === "stop") return BTN.A;
+  if (learn.prompt === "stop") return must ? BTN.B : BTN.A;
   if (at < 0) return BTN.B;
   if (learn.cursor === at) return BTN.A;
   return learn.cursor < at ? BTN.DOWN : BTN.UP;

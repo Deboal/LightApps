@@ -81,6 +81,13 @@ for (const [, name, body] of read("src/data/pokemon/species_info.h").matchAll(/\
   bases[ids[name]] = STATS.map((s) => n(`base${s}`));
 }
 
+// Who can be taught to carry somebody over water.
+const surfers = [];
+for (const [, name, body] of read("src/data/pokemon/tmhm_learnsets.h").matchAll(/\[SPECIES_(\w+)\]\s*=\s*TMHM_LEARNSET\(([\s\S]*?)\),/g)) {
+  if (body.includes("HM03_SURF") && name in ids) surfers.push(ids[name]);
+}
+if (surfers.length < 50) throw new Error("the learnsets did not parse");
+
 const out = `// wild.js -- generated from pokefirered by tools/gen-wild.mjs. Do not hand-edit.
 
 /** Species names by the game's own id, which is not the Pokédex number. */
@@ -102,6 +109,9 @@ export const EV_YIELD = ${JSON.stringify([...names].map((_, i) => yields[i] || 0
 
 /** Base stats in the same order. */
 export const BASE = ${JSON.stringify([...names].map((_, i) => bases[i] || 0))};
+
+/** Species that can learn SURF. */
+export const CAN_SURF = new Set(${JSON.stringify(surfers)});
 
 /** Type matchups that are not ordinary, as "attacking/defending". */
 const CHART = ${JSON.stringify(chart)};
