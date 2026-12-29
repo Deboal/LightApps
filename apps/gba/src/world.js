@@ -19,8 +19,10 @@ import { wildOn } from "./wild.js";
 /** Which way you leave a map to reach the one connected on that side. */
 export const DIR = { DOWN: 0, UP: 1, LEFT: 2, RIGHT: 3 };
 
-const OPEN = 1;
-const GRASS = 2;
+/** What the two bits a tile say. */
+const FLOOR = 1;
+const WATER = 2;
+const GRASS = 3;
 
 /**
  * Read the two files into something with methods.
@@ -78,8 +80,8 @@ export function world(meta, tiles) {
     const grass = new Uint8Array(width * height);
     for (let i = 0; i < width * height; i++) {
       const packed = (tiles[at + (i >> 2)] >> ((i & 3) * 2)) & 3;
-      open[i] = packed & OPEN ? 1 : 0;
-      grass[i] = packed & GRASS ? 1 : 0;
+      open[i] = packed === FLOOR || packed === GRASS ? 1 : 0;
+      grass[i] = packed === GRASS ? 1 : 0;
     }
     const inside = (x, y) => x >= 0 && y >= 0 && x < width && y < height;
     const made = {
@@ -126,7 +128,8 @@ export function world(meta, tiles) {
     const things = new Map((m.o || []).map(([x, y, what]) => [y * l.w + x, what]));
     const made = {
       m, w: l.w, h: l.h, ledge, warps, things, spin: new Map(l.s || []), stop: new Set(l.p || []),
-      open: (i) => ((tiles[l.at + (i >> 2)] >> ((i & 3) * 2)) & OPEN) !== 0,
+      open: (i) => ((tiles[l.at + (i >> 2)] >> ((i & 3) * 2)) & FLOOR) !== 0,
+      water: (i) => ((tiles[l.at + (i >> 2)] >> ((i & 3) * 2)) & 3) === WATER,
       height: (i) => (l.e === undefined ? 0 : (tiles[l.e + (i >> 1)] >> ((i & 1) * 4)) & 15),
     };
     cells.set(index, made);
@@ -166,9 +169,10 @@ export function world(meta, tiles) {
    * behind a door that has not opened, `moved` is things in the way that have
    * gone, and `rides` is the lifts that will run, by map index. `cut` goes
    * through trees and `take` through items on the ground, which are as solid as
-   * walls until somebody picks them up. `key` opens locked doors. Returns the search itself, for `travel` to read a path out of or `reach` distances.
+   * walls until somebody picks them up. `key` opens locked doors, `floors` is
+   * walls that have turned into a way through, and `surf` is over water. Returns the search itself, for `travel` to read a path out of or `reach` distances.
    */
-  const search = (here, { blocked = null, avoid = null, done = null, cut = false, walls = null, moved = null, rides = null, take = false, key = false } = {}) => {
+  const search = (here, { blocked = null, avoid = null, done = null, cut = false, walls = null, moved = null, rides = null, take = false, key = false, floors = null, surf = false } = {}) => {
     const start = indexOf(here.map.mapGroup, here.map.mapNum);
     const first = start < 0 ? null : cellsOf(start);
     if (!first) return null;
@@ -226,13 +230,20 @@ export function world(meta, tiles) {
         const next = code >= 8 && landed.has(tile) ? landed.get(tile) : tile;
         if (came[next] !== -1) return false;
         if (toIndex !== index && avoid && avoid.has(toIndex)) return false;
-        if (!forced && !t.open(j)) return false;
+        const wet = t.water(j);
+        const turned = !!floors && floors.has(`${t.m.g}/${t.m.n}:${tx},${ty}`);
+        if (!forced && !t.open(j) && !turned && !(wet && surf)) return false;
         if (barred(t, j, tx, ty)) return false;
         if (blocked && blocked.has(`${t.m.g}/${t.m.n}:${tx},${ty}`)) return false;
         // The game's rule: 0 joins anything, 15 is a bridge that keeps
         // whatever height you came at, and otherwise heights must agree.
         const up = t.height(j);
-        if (!forced && up !== 0 && up !== 15 && height[node] !== 0 && up !== height[node]) return false;
+        // Getting on and off the water is its own rule: from the ground floor,
+        // which is 3, and back onto it, and heights have nothing to say.
+        const swimming = c.water(i);
+        if (wet !== swimming && !forced) {
+          if (wet ? height[node] !== 3 : up !== 3) return false;
+        } else if (!forced && up !== 0 && up !== 15 && height[node] !== 0 && up !== height[node]) return false;
         came[next] = node;
         how[next] = code;
         far[next] = far[node] + 1;
@@ -349,6 +360,7 @@ export function world(meta, tiles) {
       const leg = { x: i % mine.w, y: (i / mine.w) | 0 };
       // Onto a spinner: which way to step, since where it ends says nothing.
       const d = found.how[n] - 1;
+      if (mine.water(i) && !mine.water(was.y * mine.w + was.x)) leg.launch = d;
       if (mine.spin.has((was.y + STEP[d][1]) * mine.w + was.x + STEP[d][0])) leg.slide = d;
       legs.push(leg);
       was = leg;
@@ -403,7 +415,7 @@ export function world(meta, tiles) {
         if (c.things.has(i) && c.things.get(i) !== "ball") return c.things.get(i);
         if (c.warps.has(i)) return "door";
         if (c.ledge.has(i)) return "ledge";
-        return grid.isGrass(x, y) ? "grass" : c.open(i) ? "open" : "wall";
+        return grid.isGrass(x, y) ? "grass" : c.open(i) ? "open" : c.water(i) ? "water" : "wall";
       },
     };
   };

@@ -46,6 +46,10 @@ export const SYMBOLS = {
   sNumStartMenuItems: 0x020370f5,
   /** which entry is where in the START menu, so BAG is found by name and SAVE is never counted past */
   sStartMenuOrder: 0x020370f6,
+  /** where the storage screen's cursor is: 0 a box, 1 the party, 2 the box's name, 3 the buttons */
+  sCursorArea: 0x02039820,
+  /** and which one of those */
+  sCursorPosition: 0x02039821,
   /** the shop list: row at +0xc and scroll at +0xe */
   sShopData: 0x02039934,
   /** which pocket is open and where its cursor is */
@@ -56,6 +60,8 @@ export const SYMBOLS = {
   sPartyMenuInternal: 0x0203b09c,
   /** slotId at +9 is the cursor, slotId2 at +10 is where a held Pokémon will go, action at +11 */
   gPartyMenu: 0x0203b0a0,
+  /** the TM CASE's list: row at +8 and scroll at +10 */
+  sTMCaseStaticResources: 0x0203b10c,
   /** which move the 'forget which?' screen is pointing at */
   sMoveSelectionCursorPos: 0x0203b16d,
   /** TRUE while the game holds the controls -- a script, a cutscene, or a message box. Every freeze reported so far is this byte being set while the walk pressed directions at it */
@@ -70,6 +76,8 @@ export const SYMBOLS = {
   gSaveBlock1Ptr: 0x03005008,
   /** SaveBlock2, whose encryptionKey hides item counts and money */
   gSaveBlock2Ptr: 0x0300500c,
+  /** the PC's boxes: which is open, and then fourteen of thirty eighty-byte records */
+  gPokemonStoragePtr: 0x03005010,
   /** sixteen forty-byte tasks; the evolution scene keeps its own copy of the question in one */
   gTasks: 0x03005090,
   /** in a battle */
@@ -82,6 +90,14 @@ export const SYMBOLS = {
   WaitForMonSelection: [0x08030685, 0x08030699],
   /** walking around */
   CB2_Overworld: [0x080565b5, 0x080565c9],
+  /** WITHDRAW / DEPOSIT / MOVE */
+  Task_PCMainMenu: [0x0808c39d, 0x0808c3b1],
+  /** the storage screen is waiting */
+  Task_PokeStorageMain: [0x0808d2bd, 0x0808d2d1],
+  /** somebody in the storage screen has been picked, and what to do with them is being asked */
+  Task_OnSelectedMon: [0x0808d879, 0x0808d88d],
+  /** which box to put them in */
+  Task_DepositMenu: [0x0808dd89, 0x0808dd9d],
   /** BUY / SELL / SEE YA */
   Task_ShopMenu: [0x0809ac11, 0x0809ac25],
   /** the shop's list */
@@ -108,6 +124,10 @@ export const SYMBOLS = {
   Task_HandleReplaceMoveYesNoInput: [0x08125dbd, 0x08125e35],
   /** stop trying to learn it? */
   Task_HandleStopLearningMoveYesNoInput: [0x08126171, 0x081261e9],
+  /** the TM CASE is waiting for a choice */
+  Task_HandleListInput: [0x081322d5, 0x0813234d],
+  /** USE / GIVE / EXIT, for the machine chosen */
+  Task_ContextMenu_HandleInput: [0x08132569, 0x081325e1],
   /** a summary, or the 'forget which move?' picker */
   CB2_RunPokemonSummaryScreen: [0x08137ee9, 0x08137f61],
   /** the script that asks. The questions sit at +0x11 and +0x20 */

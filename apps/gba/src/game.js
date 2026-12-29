@@ -71,6 +71,10 @@ const LAYOUT = {
   startOrder: SYMBOLS.sStartMenuOrder,
   startCount: SYMBOLS.sNumStartMenuItems,
   shop: SYMBOLS.sShopData,
+  boxes: SYMBOLS.gPokemonStoragePtr,
+  boxArea: SYMBOLS.sCursorArea,
+  boxPosition: SYMBOLS.sCursorPosition,
+  machines: SYMBOLS.sTMCaseStaticResources,
   waiting: {
     shopMenu: SYMBOLS.Task_ShopMenu,
     shopList: SYMBOLS.Task_BuyMenu,
@@ -80,6 +84,12 @@ const LAYOUT = {
     stopLearning: SYMBOLS.Task_HandleStopLearningMoveYesNoInput,
     yesNo: SYMBOLS.Task_YesNoMenu_HandleInput,
     choose: SYMBOLS.Task_MultichoiceMenu_HandleInput,
+    pcMenu: SYMBOLS.Task_PCMainMenu,
+    box: SYMBOLS.Task_PokeStorageMain,
+    boxMon: SYMBOLS.Task_OnSelectedMon,
+    whichBox: SYMBOLS.Task_DepositMenu,
+    machines: SYMBOLS.Task_HandleListInput,
+    machine: SYMBOLS.Task_ContextMenu_HandleInput,
   },
   screens: {
     overworld: SYMBOLS.CB2_Overworld,
@@ -118,6 +128,7 @@ const IN_BATTLE = 1 << 1;
 const BATTLE_TYPE_TRAINER = 1 << 3;
 /** The ghosts of the Pokémon Tower, and the bit that says the SILPH SCOPE
  *  has shown what one is. */
+const BATTLE_TYPE_SAFARI = 1 << 7;
 const BATTLE_TYPE_GHOST = 1 << 15;
 const BATTLE_TYPE_UNVEILED = 1 << 13;
 
@@ -292,6 +303,8 @@ export function battleMenuOf(iwram, ewram, code) {
      *  reported that the battle had stopped responding. The battle was
      *  responding perfectly. */
     trainer: (at32(map.battleType) & BATTLE_TYPE_TRAINER) !== 0,
+    /** The Safari Zone, where there is no fighting: BALL, BAIT, ROCK, RUN. */
+    safari: (at32(map.battleType) & BATTLE_TYPE_SAFARI) !== 0,
     /** Turns that have passed in this battle. */
     turn: iwram[map.results + 0x13 - IWRAM_BASE] ?? null,
     /** "hidden" is a ghost nobody can hit, and running is all there is.
@@ -585,6 +598,20 @@ export function learnMoveOf(iwram, ewram, code) {
       move: half(ewram, menu + 0x0e), slot: ewram[menu + 9], cursor,
     };
   }
+  // And its picker, which is the summary screen and nothing else says so. It
+  // counts only while the party menu is holding a move for somebody who has
+  // four and not that one.
+  if (screen === "summary") {
+    const menu = e(map.partyMenu);
+    const wanted = half(ewram, menu + 0x0e);
+    const slot = ewram[menu + 9];
+    const party = partyOf(ewram, code);
+    const mon = party && party[slot];
+    const moves = mon && mon.record ? mon.record.moves.map((m) => m.id) : null;
+    if (wanted > 0 && wanted < 355 && moves && moves.filter(Boolean).length === 4 && !moves.includes(wanted)) {
+      return { prompt: "pick", move: wanted, slot, cursor };
+    }
+  }
   return null;
 }
 
@@ -687,7 +714,7 @@ export function objectsOf(ewram, code) {
 export const START = { POKEDEX: 0, POKEMON: 1, BAG: 2 };
 
 /** Where each pocket sits in SaveBlock1, and how many slots it has. */
-const POCKETS = { items: [0x310, 42], key: [0x3b8, 30], balls: [0x430, 13] };
+const POCKETS = { items: [0x310, 42], key: [0x3b8, 30], balls: [0x430, 13], machines: [0x464, 58] };
 const MONEY = 0x290;
 const KEY = 0xf20;
 
@@ -714,6 +741,7 @@ export function bagOf(iwram, ewram, code) {
     balls: pocket(POCKETS.balls),
     items: pocket(POCKETS.items),
     keys: pocket(POCKETS.key),
+    machines: pocket(POCKETS.machines),
     money: (word(ewram, one + MONEY) ^ key) >>> 0,
     /** 0 items, 1 key items, 2 balls. */
     pocket: open,
@@ -729,6 +757,48 @@ function startMenuOf(ewram, code) {
   if (!map || !ewram) return [];
   const at = map.startOrder - EWRAM_BASE;
   return [...ewram.subarray(at, at + Math.min(9, ewram[map.startCount - EWRAM_BASE]))];
+}
+
+const BOXES = 14;
+const PER_BOX = 30;
+const RECORD = 80;
+/** Records already decoded, by the parts that change when they do. There can
+ *  be four hundred of them, and they are looked at every frame. */
+const known = new Map();
+
+/**
+ * The PC: who is in it, which box is open, and where its cursor is.
+ *
+ * The boxes are in memory whether or not the PC is, so "is there anybody who
+ * could learn SURF" does not need a trip to ask.
+ */
+export function storageOf(iwram, ewram, code) {
+  const map = KNOWN[code];
+  if (!map || !iwram || !ewram) return null;
+  const at = word(iwram, map.boxes - IWRAM_BASE) - EWRAM_BASE;
+  if (!(at > 0 && at + 4 + BOXES * PER_BOX * RECORD <= ewram.length)) return null;
+  const mons = [];
+  for (let i = 0; i < BOXES * PER_BOX; i++) {
+    const from = at + 4 + i * RECORD;
+    if (!(ewram[from + HAS_SPECIES] & 2)) continue;
+    const key = `${word(ewram, from)}/${half(ewram, from + 0x1c)}/${word(ewram, from + 0x20)}`;
+    if (!known.has(key)) {
+      const record = decode(ewram, from);
+      if (!record) continue;
+      if (known.size > 2000) known.clear();
+      known.set(key, { species: record.species, name: decodeName(ewram.subarray(from + OFF.nickname, from + OFF.nickname + 10)) });
+    }
+    mons.push({ box: (i / PER_BOX) | 0, slot: i % PER_BOX, ...known.get(key) });
+  }
+  return { mons, box: ewram[at], area: ewram[map.boxArea - EWRAM_BASE], position: ewram[map.boxPosition - EWRAM_BASE] };
+}
+
+/** Which row of the TM CASE is under the cursor, scrolling included. */
+function machineRowOf(ewram, code) {
+  const map = KNOWN[code];
+  if (!map || !ewram) return 0;
+  const at = map.machines - EWRAM_BASE;
+  return half(ewram, at + 8) + half(ewram, at + 10);
 }
 
 /** Which row of the shop's list is under the cursor, scrolling included. */
@@ -798,11 +868,13 @@ export function readState(core, code) {
     fight: fightOf(e, code),
     bag,
     /** Whether something is in the bag, in any pocket that can be read. */
-    has: (id) => !!bag && [...bag.items, ...bag.balls, ...bag.keys].some((t) => t.id === id),
+    has: (id) => !!bag && [...bag.items, ...bag.balls, ...bag.keys, ...bag.machines].some((t) => t.id === id),
     waiting: waitingOf(i, code),
     objects: objectsOf(e, code),
     startMenu: startMenuOf(e, code),
     shopRow: shopRowOf(e, code),
+    storage: storageOf(i, e, code),
+    machineRow: machineRowOf(e, code),
     code,
   };
 }

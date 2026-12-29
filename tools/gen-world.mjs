@@ -34,6 +34,11 @@ const PRIMARY_COUNT = 640;
  *  a pond has collision zero, because Surf is meant to work there, and the
  *  game refuses the step on the behaviour instead. */
 const WATER = new Set([0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x22]);
+/** The water that can be surfed on and stays put: not the fast sort, not a
+ *  waterfall, not a current. */
+const SURF = new Set([0x10, 0x12, 0x15]);
+/** What a PC sits on. */
+const PC = 0x83;
 /** Tall grass, where the wild Pokémon are. */
 const GRASS = new Set([0x02, 0x03]);
 /** Tiles that throw you across a room, by the way they throw, and the ones
@@ -162,7 +167,9 @@ for (const layout of layoutsJson) {
     if (behaviour === CATCHER) catches.push(i);
     const open = (cell & COLLISION) === 0 && !WATER.has(behaviour) && !(behaviour in SPINNER) && !(behaviour in LEDGE);
     const grass = GRASS.has(behaviour);
-    packed[i >> 2] |= ((open ? 1 : 0) | (grass ? 2 : 0)) << ((i & 3) * 2);
+    // Two bits: 0 wall, 1 floor, 2 water, 3 grass.
+    const water = SURF.has(behaviour) && (cell & COLLISION) === 0;
+    packed[i >> 2] |= (open ? (grass ? 3 : 1) : water ? 2 : 0) << ((i & 3) * 2);
   }
 
   layoutIndex.set(layout.id, layouts.length);
@@ -235,6 +242,41 @@ const doorsOf = (m) => {
   return out;
 };
 
+/**
+ * Tiles that are one thing until a flag is set and another after: the doors
+ * of Pokémon Mansion, which one switch turns over, and of Blaine's quiz.
+ *
+ * `[x, y, flag, open]`, where `open` is what the tile is once the flag is
+ * set. Only the ones that differ from the map as drawn.
+ */
+const mansionScripts = read("data/scripts/pokemon_mansion.inc").toString("utf8");
+const turningOf = (m) => {
+  const own = read(`data/maps/${m.name}/scripts.inc`).toString("utf8");
+  const l = layoutIndex.get(m.json.layout);
+  const out = [];
+  const tiles = (label, flag, depth = 0) => {
+    const text = own.includes(`${label}::`) ? own : mansionScripts;
+    const from = text.indexOf(`${label}::`);
+    if (from < 0 || depth > 3) throw new Error(`${m.name}: no ${label}`);
+    const body = text.slice(from, text.slice(from).search(/\n\s(return|end)\b/) + from);
+    for (const [, next] of body.matchAll(/\n\s+call (\w+)/g)) tiles(next, flag, depth + 1);
+    for (const [, x, y, solid] of body.matchAll(/setmetatile\s+(\d+),\s*(\d+),\s*\w+,\s*([01])/g)) {
+      const i = Number(y) * layouts[l].w + Number(x);
+      const floor = ((blobs[l][i >> 2] >> ((i & 3) * 2)) & 1) === 1;
+      const open = solid === "0";
+      // A statue changes its eyes, not whether it can be walked through.
+      if (open !== floor && !(open && /Statue/.test(body.split("\n").find((r) => r.includes(`${x},`) && r.includes(`${y},`)) || ""))) out.push([Number(x), Number(y), flagOf(flag), open ? 1 : 0]);
+    }
+  };
+  if (/^(PokemonMansion_|CinnabarIsland_Gym$)/.test(m.name)) {
+    for (const [, flag, label] of own.matchAll(/call_if_set (FLAG_\w+), (\w+)/g)) {
+      if (/SWITCH_STATE|GYM_QUIZ/.test(flag) && !/Trainer/.test(label)) tiles(label, flag);
+    }
+    if (!out.length) throw new Error(`${m.name}: nothing turns`);
+  }
+  return out;
+};
+
 const DIRS = { down: 0, up: 1, left: 2, right: 3 };
 
 /**
@@ -282,6 +324,7 @@ const out = {
       warpKind(m, w),
     ]),
     ...((r) => (r ? { r } : {}))(elevatorOf(m)),
+    ...((v) => (v.length ? { v } : {}))(turningOf(m)),
     ...((o) => (o.length ? { o } : {}))((m.json.object_events || [])
       .filter((e) => OBSTACLE[e.graphics_id])
       .map((e) => (OBSTACLE[e.graphics_id] === "ball" ? [e.x, e.y, "ball", flagOf(e.flag)] : [e.x, e.y, OBSTACLE[e.graphics_id]]))
@@ -322,6 +365,11 @@ out.centres = out.maps
         outside: dest,
         door: [door[0], door[1]],
         nurse: nurse ? [nurse.x, nurse.y] : null,
+        pc: (() => {
+          const l = layoutIndex.get(maps[i].json.layout);
+          const at = behaviours[l].indexOf(PC);
+          return at < 0 ? null : [at % layouts[l].w, (at / layouts[l].w) | 0];
+        })(),
       };
     }
     return null;

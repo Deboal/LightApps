@@ -9,7 +9,10 @@ import { atlas } from "../src/atlas.js";
 import { BTN } from "../src/buttons.js";
 import { drive } from "../src/drive.js";
 import { access, goTo, throughBattle, walkPath } from "../src/journey.js";
-import { prepare, problemsWith, stepText, planRunner } from "../src/plan.js";
+import { overswapped, prepare, problemsWith, stepText, planRunner } from "../src/plan.js";
+import { moveToSpare } from "../src/prompts.js";
+import { spare, surferFor } from "../src/boxes.js";
+import { pressing } from "../src/switches.js";
 import { STORY, chainTo, goalOf, openings, supposing } from "../src/story.js";
 import { world } from "../src/world.js";
 
@@ -36,7 +39,7 @@ const fresh = save(celadon);
 check("the flute takes five things, in this order", chainTo(goalOf("poke flute"), fresh).map((g) => g.id).join() === "ROCKET HIDEOUT,LIFT KEY,SILPH SCOPE,MR. FUJI,POKé FLUTE");
 check("and fewer once some are done", chainTo(goalOf("POKé FLUTE"), save(celadon, [HID, LIFT], [359])).length === 2);
 check("and none when it is in the bag", chainTo(goalOf("POKé FLUTE"), save(celadon, [0x23d])).length === 0);
-check("every milestone can be named, and needs only ones that exist", STORY.every((g) => goalOf(g.id) === g && g.needs.every((n) => goalOf(n))));
+check("every milestone can be named, and needs only ones that exist", STORY.every((g) => goalOf(g.id) === g && (typeof g.needs === "function" ? g.needs(fresh) : g.needs).every((n) => goalOf(n))));
 check("a goal nobody has written down is refused", goalOf("the Elite Four") === null && problemsWith({ steps: [{ do: "story", goal: "the Elite Four" }] }, { party: [CUTTER], world: W, atlas: A }).length === 1);
 check("Koga can be had after six of them", openings(W, fresh)(W.indexOf(...Object.values(map("FuchsiaCity_Gym"))))?.length === 6);
 
@@ -44,7 +47,9 @@ const plan = (list, state = fresh) => prepare({ steps: list }, { state, world: W
 check("'fight KOGA' puts the story in front of it", steps(plan([{ do: "fight", trainer: "KOGA" }])).join() === "ROCKET HIDEOUT,LIFT KEY,SILPH SCOPE,MR. FUJI,POKé FLUTE,SNORLAX,fight");
 check("twice over changes nothing", steps(plan(plan([{ do: "fight", trainer: "KOGA" }]).steps)).length === 7);
 check("somebody within reach needs none of it", steps(plan([{ do: "fight", trainer: "ERIKA" }])).join() === "fight");
-check("nor does somebody it cannot help with", steps(plan([{ do: "fight", trainer: "BLAINE" }])).join() === "fight");
+check("nor does somebody it cannot help with", steps(plan([{ do: "fight", trainer: "LORELEI" }])).join() === "fight");
+const south = steps(plan([{ do: "fight", trainer: "BLAINE" }]));
+check("'fight BLAINE' is fifteen things first, and the sea is one of them", south.length === 16 && south.indexOf("LAPRAS") < south.indexOf("SURF") && south.indexOf("KOGA") < south.indexOf("SURF") && south.slice(-3).join() === "SECRET KEY,BLAINE'S QUIZ,fight", south.join(" > "));
 check("a trip into Saffron wants TEA", steps(plan([{ do: "go", place: "SaffronCity" }])).join() === "TEA,go");
 check("asking for what is done leaves the plan able to say so", steps(plan([{ do: "story", goal: "TEA" }], save(celadon, [0x2a6]))).join() === "story" || steps(plan([{ do: "story", goal: "TEA" }], save(celadon, [0x2a6]))).join() === "TEA");
 check("supposing something does not change the save", supposing(fresh, STORY).flag(HID) && !fresh.flag(HID));
@@ -133,6 +138,66 @@ check("and can be walked out of again", !!go(spot("SaffronCity_Gym", 14, 12), ma
   check("somebody in the only gap is got round by a pad and back", past && past.pad && past.pad.x === 10 && past.pad.y === 20, `${past && past.steps} steps`);
   check("standing on a pad is not being taken by it", go(spot("SilphCo_5F", 10, 20), { ...five, x: 21, y: 21 }, OPEN).pad === null);
 }
+
+// -- water, the switch, and the quiz
+const SURFER = { name: "LAPRAS", level: 25, hp: 9, maxHp: 9, record: { personality: 2, otId: 1, species: 131, heldItem: 0, moves: [{ id: 57, pp: 15 }], evs: {} } };
+const afloat = (position, flags = [], badges = 0b110111) => ({ ...save(position, flags, [355, 359]), badges, party: [CUTTER, SURFER] });
+const sea = (from, to, state) => W.travel(from, to, access(W, state));
+const pallet = spot("PalletTown", 12, 14);
+const cinnabar = map("CinnabarIsland");
+check("the sea is a wall to somebody who cannot SURF", !sea(pallet, cinnabar, save(pallet)));
+const sail = sea(pallet, cinnabar, afloat(pallet));
+check("and a road to somebody who can, with one place to get on", sail && sail.tiles.filter((t) => t.launch !== undefined).length === 1, `${sail && sail.steps} steps`);
+check("knowing how is not enough without Koga's badge", !sea(pallet, cinnabar, afloat(pallet, [], 0b100111)));
+check("the Safari Zone is behind a turnstile", !go(lavender, map("SafariZone_Center"), [0x54]) && !!go(lavender, map("SafariZone_Center"), [0x54, 0x800]));
+
+const SW = 0x26c;
+const statues = [["PokemonMansion_1F", 5, 5], ["PokemonMansion_2F", 2, 16], ["PokemonMansion_3F", 12, 5], ["PokemonMansion_B1F", 24, 29], ["PokemonMansion_B1F", 27, 5]].map(([n, x, y]) => ({ ...map(n), x, y }));
+const door = spot("PokemonMansion_1F", 8, 31);
+const byKey = [[5, 8], [4, 7], [6, 7], [5, 6]].map(([x, y]) => ({ ...map("PokemonMansion_B1F"), x, y })).filter((t) => W.gridOf(t.mapGroup, t.mapNum).at(t.x, t.y));
+check("the SECRET KEY cannot be walked to, however the switch lies", !sea(door, byKey, afloat(door)) && !sea(door, byKey, afloat(door, [SW])));
+const began = performance.now();
+const inward = pressing(W, afloat(door), byKey, statues, SW);
+check("but can by pressing the right statues in turn", inward && inward.press.length >= 2, `${inward && inward.press.length} presses, ${inward && inward.steps} steps, ${Math.round(performance.now() - began)}ms`);
+// Walk what it says, flipping the switch each time, to see that it is true.
+const follow = (state, way, goal) => {
+  let now = state;
+  for (const s of way.press) {
+    const near = [[0, 1], [0, -1], [-1, 0], [1, 0]].map(([dx, dy]) => ({ ...s, x: s.x + dx, y: s.y + dy })).filter((t) => W.gridOf(t.mapGroup, t.mapNum).at(t.x, t.y));
+    const leg = sea(now.position, near, now);
+    if (!leg) return false;
+    const on = !now.flag(SW);
+    now = afloat({ x: leg.target.x, y: leg.target.y, map: { mapGroup: leg.target.mapGroup, mapNum: leg.target.mapNum } }, on ? [SW] : []);
+  }
+  return !!sea(now.position, goal, now);
+};
+check("and following it gets there", follow(afloat(door), inward, byKey));
+const shutIn = spot("PokemonMansion_B1F", byKey[0].x, byKey[0].y);
+const outward = pressing(W, afloat(shutIn, [SW]), [cinnabar], statues, SW);
+check("and there is a way back out with it", outward && follow(afloat(shutIn, [SW]), outward, [cinnabar]), `${outward && outward.press.length} presses`);
+check("somewhere already open needs nothing pressed", pressing(W, afloat(door), [cinnabar], statues, SW).press.length === 0);
+
+const gym = spot("CinnabarIsland_Gym", 25, 22);
+const quiz = [0x265, 0x267, 0x268, 0x269, 0x26a, 0x26b];
+const toBlaine = (n) => sea(gym, { ...map("CinnabarIsland_Gym"), x: 5, y: 5 }, afloat(gym, quiz.slice(0, n)));
+check("Blaine is behind six doors and not five", !toBlaine(5) && !!toBlaine(6));
+
+// -- who carries the player, and who makes way
+const stored = (species) => ({ storage: { mons: [{ species, box: 0, slot: 3 }] } });
+check("somebody who already can is asked first", surferFor({ party: [CUTTER, SURFER] }).ready === true);
+check("then one in the PC, without a trip for LAPRAS", surferFor({ party: [CUTTER], ...stored(131) }).species === 131);
+check("and with nobody, LAPRAS is fetched", surferFor({ party: [CUTTER], storage: { mons: [] } }) === null && chainTo(goalOf("SURF"), fresh).some((g) => g.id === "LAPRAS"));
+const low = { ...CUTTER, name: "NIDORAN", level: 12, record: { ...CUTTER.record, personality: 7, moves: [{ id: 64, pp: 9 }] } };
+check("whoever knows a field move is never put away", spare([{ ...CUTTER, level: 2 }, low]) === 1 && spare([CUTTER]) === -1);
+{
+  const held = (m) => ({ mon: m, moves: m.record.moves.map((v) => v.id), item: 0 });
+  const other = { ...low, name: "PIKACHU", record: { ...low.record, personality: 8, species: 25 } };
+  const pc = (...species) => ({ mons: species.map((s) => ({ species: s })) });
+  check("one in the PC for one out is what was agreed", overswapped([held(CUTTER), held(low)], { party: [CUTTER, SURFER], storage: pc(15) }) === null);
+  check("two is not", /not in the party/.test(overswapped([held(CUTTER), held(low), held(other)], { party: [CUTTER, SURFER, SURFER], storage: pc(15, 25) }) || ""));
+  check("nor is a party that came back smaller", /short/.test(overswapped([held(CUTTER), held(low)], { party: [CUTTER], storage: pc(15) }) || ""));
+}
+check("a move that has been asked for replaces the least use in a fight, never CUT", moveToSpare([{ id: 15 }, { id: 54 }, { id: 34 }, { id: 109 }]) === 1);
 
 // -- ghosts
 const fightAs = (battle) => {
