@@ -50,6 +50,8 @@ check("somebody within reach needs none of it", steps(plan([{ do: "fight", train
 check("nor does somebody it cannot help with", steps(plan([{ do: "fight", trainer: "LORELEI" }])).join() === "fight");
 const south = steps(plan([{ do: "fight", trainer: "BLAINE" }]));
 check("'fight BLAINE' is fifteen things first, and the sea is one of them", south.length === 16 && south.indexOf("LAPRAS") < south.indexOf("SURF") && south.indexOf("KOGA") < south.indexOf("SURF") && south.slice(-3).join() === "SECRET KEY,BLAINE'S QUIZ,fight", south.join(" > "));
+const every = steps(plan(["ERIKA", "KOGA", "SABRINA", "BLAINE", "GIOVANNI"].map((trainer) => ({ do: "fight", trainer }))));
+check("every badge is one plan, with nothing in it twice", every.filter((s) => s === "fight").length === 5 && !every.includes("KOGA") && new Set(every.filter((s) => s !== "fight")).size === every.length - 5, `${every.length} steps`);
 check("a trip into Saffron wants TEA", steps(plan([{ do: "go", place: "SaffronCity" }])).join() === "TEA,go");
 check("asking for what is done leaves the plan able to say so", steps(plan([{ do: "story", goal: "TEA" }], save(celadon, [0x2a6]))).join() === "story" || steps(plan([{ do: "story", goal: "TEA" }], save(celadon, [0x2a6]))).join() === "TEA");
 check("supposing something does not change the save", supposing(fresh, STORY).flag(HID) && !fresh.flag(HID));

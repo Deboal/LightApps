@@ -85,7 +85,11 @@ export function prepare(plan, { state, world, atlas }) {
   const steps = [];
   const doing = [];
   const first = (goals) => {
-    for (const goal of goals) if (!doing.includes(goal)) { doing.push(goal); steps.push({ do: "story", goal: goal.id }); }
+    for (const goal of goals) if (!doing.includes(goal)) {
+      doing.push(goal);
+      // "Beat Koga" is a fight and a badge the sea wants. Once is enough.
+      if (steps.some((s) => s.do === "fight" && plainName(s.trainer) === plainName(goal.id))) continue;
+       steps.push({ do: "story", goal: goal.id }); }
   };
   for (const step of plan.steps) {
     if (step.do === "story" && goalOf(step.goal)) { first(chainTo(goalOf(step.goal), state)); continue; }
