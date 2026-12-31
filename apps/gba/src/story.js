@@ -137,20 +137,28 @@ const STATUES = [["PokemonMansion_1F", 5, 5], ["PokemonMansion_2F", 2, 16], ["Po
 /** Get to one of `targets`, pressing whatever has to be pressed on the way. */
 function* byTheSwitches(world, atlas, targets) {
   const statues = STATUES.map(([name, x, y]) => { const t = at(world, atlas, name, x, y); return { mapGroup: t.mapGroup, mapNum: t.mapNum, x, y }; });
-  for (let turn = 0; turn < 12; turn++) {
+  let last = null;
+  for (let turn = 0; turn < 16; turn++) {
     const state = yield* settle(10);
     const way = pressing(world, state, targets, statues, SWITCH);
-    if (!way) return { ok: false, reason: "there is no way through the Mansion from here" };
-    if (!way.press.length) return yield* goSafely(world, targets);
+    if (!way) return last || { ok: false, reason: "there is no way through the Mansion from here" };
+    // A walk can break off to a nurse, and to come back in by the front door is
+    // to be on the wrong side of the doors again. So it is worked out afresh.
+    if (!way.press.length) {
+      last = yield* goSafely(world, targets);
+      if (last.ok || last.lost) return last;
+      continue;
+    }
     const was = state.flag(SWITCH);
     const met = yield* approach(world, { ...way.press[0], kind: "person" });
-    if (!met.ok) return met;
+    if (met.lost) return met;
+    if (!met.ok) { last = met; continue; }
     if (!met.battle) { const yes = yield* reply(0); if (!yes.ok) continue; }
     const seen = yield* seeThrough();
     if (!seen.ok) return seen;
     if ((yield* settle(10)).flag(SWITCH) === was) yield* settle(30);
   }
-  return { ok: false, reason: "the switches went round in circles" };
+  return last || { ok: false, reason: "the switches went round in circles" };
 }
 
 /** Blaine's six machines: where each is, its flag, and the row of the answer. */

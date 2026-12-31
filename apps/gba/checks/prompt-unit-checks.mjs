@@ -38,6 +38,14 @@ check("the strongest one standing is sent", pick(0, mon(10, true), mon(5), mon(3
 check("A only once the cursor is on it", pick(2, mon(10, true), mon(5), mon(36)) === BTN.A);
 check("CANCEL is walked back from", pick(7, mon(10, true), mon(5), mon(36)) === BTN.UP);
 check("nobody left says so", pick(0, mon(10, true)) === null);
+// The little menu that A opens beside somebody, and the fifty minutes spent
+// pressing DOWN in the wrong one.
+const beside = (slot, cursor, actions = [11, 0, 2]) => ({ party: [mon(10, true), mon(5), mon(36)], menu: { slot, cursor, actions }, waiting: { for: null } });
+check("a menu open on the wrong one is closed", sendOutKeys(beside(1, 2), true) === BTN.B);
+check("the cursor goes back to SEND OUT", sendOutKeys(beside(2, 2), true) === BTN.UP);
+check("and A is pressed on it", sendOutKeys(beside(2, 0), true) === BTN.A && sendOutKeys(beside(2, 0, [10, 0, 2]), true) === BTN.A);
+check("what is left of an old menu is not one that is open", sendOutKeys({ ...beside(1, 2), waiting: { for: "chooseMon" } }, true) === BTN.DOWN);
+check("nobody is picked out of a half-written party", sendOutKeys({ party: [{ ...mon(36), record: null }, mon(5)], menu: { slot: 0 } }, true) === 0);
 
 console.log(failures ? `\n${failures} failed` : "\nall good");
 process.exit(failures ? 1 : 0);

@@ -40,6 +40,9 @@ const towards = (from, to) =>
 const whole = (party) =>
   party && party.length > 0 && party.every((mon) => mon.hp === mon.maxHp);
 
+/** Frames of a battle standing still before it is given up on. */
+const STILL = 60 * 60 * 2;
+
 /**
  * Get through a battle, whatever kind it is.
  *
@@ -67,6 +70,8 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
 
   let down = 0;
   let judged = false;
+  let was = "";
+  let same = 0;
   const picker = movePicker();
   // For a battle that matters, or one somebody is being brought up in.
   const lead = potions || raising ? captain({ raising, items: potions }) : null;
@@ -80,6 +85,15 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
     const all = state.party || [];
     down = all.length && all.every((m) => m.hp === 0) ? down + 1 : 0;
     if (down > 60) return { ok: false, lost: true, reason: "everybody was knocked out" };
+    // Two minutes in which nobody was hurt, nothing was spent and no turn went
+    // by. Whatever it is stuck in, more of the same is not the way out, and
+    // where it was marked is. That is what `lost` asks for.
+    if (all.length && all.every((m) => m.record)) {
+      const now = [state.battle && state.battle.turn, state.fight && state.fight.foe && `${state.fight.foe.species}/${state.fight.foe.hp}`, ...all.map((m) => `${m.hp}/${m.record.experience}`)].join();
+      same = now === was ? same + 1 : 0;
+      was = now;
+      if (same > STILL) return { ok: false, lost: true, reason: "the battle stopped getting anywhere" };
+    }
     // Far beneath the one that is out, there is nothing in it but time.
     if (!judged && state.battle && state.battle.menu === "action" && state.fight && state.fight.foe) {
       judged = true;
@@ -163,7 +177,7 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
     }
     state = yield on ? BTN.A : 0;
   }
-  return { ok: false, reason: "a battle would not end" };
+  return { ok: false, lost: true, reason: "a battle would not end" };
 }
 
 /** From the shore onto the water in front. `tile` says which way it is. */

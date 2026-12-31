@@ -259,6 +259,14 @@ write the row; nothing else lists them.
   seen to out of the bag in there (`mend`) and never by a nurse.
 - Open ground can have a side that cannot be crossed: the lip of a drop. The
   tile says so (`b` in `world.json`) and nothing else does.
+- Choosing who comes in is two menus on one screen, and A opens the second on
+  whoever the cursor is at. `sendKeys` closes one that is open on the wrong
+  Pokémon. Fifty minutes went by pressing DOWN in one, because one frame of a
+  half-written party had made a different choice.
+- A battle in which nothing changes for two minutes is `lost`: the way out of
+  it is the mark, whatever it is stuck in.
+- A walk that goes by switches is worked out again whenever it is broken off. A
+  trip to a nurse comes back in by the front door, behind the doors again.
 - `captain.js` fights the battles that matter, with the game's own damage
   formula over both sides' live stats and moves: the move that wins soonest,
   a change of places when the one who is out would lose, and nothing spent on

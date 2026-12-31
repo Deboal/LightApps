@@ -17,6 +17,7 @@ import { beat } from "./drive.js";
 import { fallen, medic, resting, stocked } from "./medicine.js";
 import { MOVES } from "./moves.js";
 import { bestMove } from "./policy.js";
+import { sendKeys } from "./prompts.js";
 import { sameKey, slotOfMon } from "./recovery.js";
 import { EXP_YIELD, TYPES, against } from "./wild.js";
 
@@ -225,8 +226,7 @@ export function captain({ raising = null, items = true, most = 20 } = {}) {
           moving.opened = true;
           if (late) return on ? BTN.B : 0;
           const at = reads ? slotOfMon(party, moving.who, -1) : -1;
-          if (at < 0 || !state.menu || !on) return 0;
-          return state.menu.slot === at ? BTN.A : state.menu.slot < at ? BTN.DOWN : BTN.UP;
+          return at < 0 || !state.menu ? 0 : sendKeys(state, on, at);
         }
         if (battle.menu === "action") {
           const out = party[battle.active];
@@ -243,12 +243,12 @@ export function captain({ raising = null, items = true, most = 20 } = {}) {
 
       // Somebody has gone down and the game is asking for another.
       if (battle.menu === "party") {
-        if (!reads || !fight || !fight.foe) return null;
+        if (!reads) return 0;
+        if (!fight || !fight.foe) return null;
         const next = nextUp(party, fight.foe, state.bag, healing(state));
         if (!next) return null;
         const at = slotOfMon(party, next, -1);
-        if (at < 0 || !state.menu || !on) return 0;
-        return state.menu.slot === at ? BTN.A : state.menu.slot < at ? BTN.DOWN : BTN.UP;
+        return at < 0 || !state.menu ? 0 : sendKeys(state, on, at);
       }
       if (battle.menu !== "action" || state.screen !== "battle" || !tidy(state) || !reads) return null;
 
