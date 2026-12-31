@@ -2160,12 +2160,13 @@ function Player({ core, rom, romSha, user, backup, backupError, onBackup, onEjec
       const { party } = state;
       // A plan off the map, or one being resumed, has not been through this.
       const plan = prepare(given, { state, world: atlasRef.current, atlas: guideRef.current });
-      // The save state a step can be put back to. One is enough: a finished
-      // step is never undone.
-      let mark = null;
+      // The save state a step can be put back to, and now and then a second
+      // one further back. A finished step is never undone.
+      const marks = {};
       const io = {
-        mark: () => { mark = readTransfer(core, core.gba_read_state()); },
-        rewind: () => {
+        mark: (name = "step") => { marks[name] = readTransfer(core, core.gba_read_state()); },
+        rewind: (name = "step") => {
+          const mark = marks[name];
           if (!mark) return;
           const ptr = intoWasm(core, mark);
           core.gba_write_state(ptr, mark.length);

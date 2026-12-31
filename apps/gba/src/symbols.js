@@ -84,6 +84,8 @@ export const SYMBOLS = {
   BattleMainCB2: [0x08011101, 0x08011115],
   /** the action menu is up */
   HandleInputChooseAction: [0x0802e439, 0x0802e44d],
+  /** two against two, and which of them to hit is being asked */
+  HandleInputChooseTarget: [0x0802e675, 0x0802e689],
   /** the move list is up */
   HandleInputChooseMove: [0x0802ea11, 0x0802ea25],
   /** the in-battle party menu is up */

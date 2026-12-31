@@ -12,7 +12,7 @@ import { START } from "./game.js";
 import { backToOverworld, cursorTo, face, goSafely, goTo, healInside, centresOf, hearOut, leadWith, throughBattle } from "./journey.js";
 import { learnKeys } from "./prompts.js";
 import { champion, strongest } from "./matchup.js";
-import { WORTH_BUYING, stocked } from "./medicine.js";
+import { WORTH_BUYING, potionFor, stocked } from "./medicine.js";
 import { spent } from "./policy.js";
 
 const STEP = [[0, 1], [0, -1], [-1, 0], [1, 0]];
@@ -270,6 +270,34 @@ export function* buy(world, atlas, id, count) {
   return { ok: true, reason: `Bought ${count} × ${name} for ₽${(price * count).toLocaleString()}.` };
 }
 
+const REVIVE = 24;
+const HYPER_POTION = 21;
+
+/**
+ * Fill the bag for somewhere with no nurse in it: `list` is `[item, how many
+ * to have]`, in order of how much each is wanted, and `share` is how much of
+ * the money may go. What cannot be had is gone without.
+ */
+export function* provision(world, atlas, list, share) {
+  let { bag } = yield* settle(10);
+  let purse = bag ? bag.money * share : 0;
+  const got = [];
+  for (const [id, want] of list) {
+    const price = atlas.data.items[id][1];
+    const count = Math.min(want - countOf({ bag }, id), Math.floor(purse / price));
+    if (count < 1) continue;
+    const bought = yield* buy(world, atlas, id, count);
+    if (bought.lost) return bought;
+    if (!bought.ok) continue;
+    got.push(`${count} × ${atlas.itemName(id)}`);
+    purse -= count * price;
+    ({ bag } = yield* settle(10));
+  }
+  return { ok: true, got };
+}
+/** What gets a party through a long cave. */
+export const FOR_A_CAVE = [[REVIVE, 3], [HYPER_POTION, 10]];
+
 /** Potions to have in the bag before going back to somebody who won. */
 const SHELF = 6;
 
@@ -381,6 +409,41 @@ export function* ready(world) {
   if (!there.ok) return { ...there, reason: `could not get to a Pokémon Center first: ${there.reason}` };
   yield* settle(60);
   return yield* healInside(world);
+}
+
+/**
+ * See to the party out of the bag, wherever it is standing.
+ *
+ * Whoever leads is brought back up while there is something to do it with, and
+ * when there is not, or they have nothing left to hit with, somebody else goes
+ * in front.
+ */
+export function* tend(atlas, { below = 0.6 } = {}) {
+  for (let i = 0; i < 6; i++) {
+    const { party, bag } = yield* settle(10);
+    if (!party || party.some((m) => !m.record)) continue;
+    // Getting the best of them back up comes before walking on without them.
+    const best = party.reduce((top, m, i) => (m.level > party[top].level ? i : top), 0);
+    if (party[best].hp === 0 && countOf({ bag }, REVIVE)) {
+      const up = yield* useItem(atlas, REVIVE, best);
+      if (!up.ok) return up;
+      continue;
+    }
+    const at = strongest(party.map((m) => (spent(m) ? { ...m, fainted: true } : m)));
+    const mon = party[at];
+    if (mon.fainted || spent(mon)) return { ok: false, reason: "nobody is left who can fight" };
+    if (at > 0 && mon.level > party[0].level - 5 || party[0].fainted || spent(party[0])) {
+      const led = yield* leadWith(mon);
+      if (!led.ok) return led;
+      continue;
+    }
+    if (party[0].hp >= party[0].maxHp * below) return { ok: true };
+    const potion = potionFor(bag, party[0], 1);
+    if (!potion) return { ok: false, reason: "there are no potions left" };
+    const given = yield* useItem(atlas, potion, 0);
+    if (!given.ok) return given;
+  }
+  return { ok: true };
 }
 
 /**

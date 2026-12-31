@@ -16,6 +16,8 @@ const FIELD = new Set([
   "CUT", "FLY", "SURF", "STRENGTH", "FLASH", "ROCK SMASH", "WATERFALL", "DIVE",
 ]);
 
+export const isField = (id) => !!MOVES[id] && FIELD.has(MOVES[id].n);
+
 /** Stronger on paper and worse to grind with: they charge, recoil, lock in,
  *  need a condition, or lower the user's own stats. */
 const AWKWARD = new Set([
@@ -75,9 +77,11 @@ export function learnNote(learn, party) {
 
 /**
  * The buttons for a learn-a-move question, or null when none is up.
- * `on` is the down half of the caller's tapping rhythm.
+ * `on` is the down half of the caller's tapping rhythm. `must` is a move that
+ * has been asked for, and `spare` which to give up for it if that is known.
+ * `decide(mon, move)` answers for somebody being got ready for something.
  */
-export function learnKeys(state, on, { must = false } = {}) {
+export function learnKeys(state, on, { must = false, spare = -1, decide = null } = {}) {
   const learn = state && state.learn;
   if (!learn) return null;
   const mon = state.party && state.party[learn.slot];
@@ -86,7 +90,7 @@ export function learnKeys(state, on, { must = false } = {}) {
   // did not decode this frame is waited out.
   if (learn.prompt === "wait" || (!moves && learn.prompt !== "stop")) return 0;
   if (!on) return 0;
-  const at = !moves ? -1 : must ? moveToSpare(moves) : moveToForget(moves, learn.move);
+  const at = !moves ? -1 : must ? (spare >= 0 ? spare : moveToSpare(moves)) : decide ? decide(mon, learn.move) : moveToForget(moves, learn.move);
   if (learn.prompt === "forget") return at < 0 ? BTN.B : BTN.A;
   if (learn.prompt === "stop") return must ? BTN.B : BTN.A;
   if (at < 0) return BTN.B;
@@ -101,7 +105,10 @@ export function learnKeys(state, on, { must = false } = {}) {
  * Null means nobody is left to send.
  */
 export function sendOutKeys(state, on) {
-  const party = (state && state.party) || [];
+  // Two against two, the first two on the list are the two already out, and
+  // the one of them still standing cannot be sent out again.
+  const out = state && state.battle && state.battle.double ? 2 : 0;
+  const party = ((state && state.party) || []).map((m, i) => (i < out ? { ...m, fainted: true } : m));
   const best = pickFor(party, state && state.fight && state.fight.foe);
   if (best < 0) return null;
   if (!on) return 0;

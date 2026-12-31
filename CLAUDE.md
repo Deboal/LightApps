@@ -178,7 +178,7 @@ autoplayer cannot go.
 - What a player can get past is `access(world, state)` in `journey.js`: closed
   story gates (the `GATES` table, each with the flag that opens it and what it
   wants), whether trees can be cut, barriers that fall when somebody is beaten,
-  sleepers that have been woken, lifts that will run, tiles that turn with a
+  boulders where they have been pushed to, sleepers that have been woken, lifts that will run, tiles that turn with a
   flag, and whether there is somebody to surf on. Pass it to every route question.
   A new ability belongs there and nowhere else.
 - `evs.js` has the effort and IV arithmetic, checked against stats read off a
@@ -251,6 +251,27 @@ write the row; nothing else lists them.
 - A step that is meant to change the party (`swaps`) is still checked: one into
   the PC and one move given up, or the game is put back (`overswapped`).
 - `state.storage` is the PC, readable from anywhere, and never decoded twice.
+- `boulders.js` works out every push before the first and asks again after
+  each. A boulder is where the game says it is only while it is in sight; one
+  out of sight is back where it started, and so is one left in a corner once
+  the floor is left. Victory Road's barriers go by a story *variable*
+  (`state.var`), and going outside undoes all of them, which is why the party is
+  seen to out of the bag in there (`mend`) and never by a nurse.
+- Open ground can have a side that cannot be crossed: the lip of a drop. The
+  tile says so (`b` in `world.json`) and nothing else does.
+- `captain.js` fights the battles that matter, with the game's own damage
+  formula over both sides' live stats and moves: the move that wins soonest,
+  a change of places when the one who is out would lose, and nothing spent on
+  a potion that would only be hit off again. Two against two is played and not
+  managed.
+- `raise.js` brings somebody up by putting them in front of things twice their
+  size and changing places. Half the experience of an ONIX at 46 is more than
+  all of a PIDGEY.
+- The League is `champion.js`. Every door locks, so it is marked in each room
+  and a lost battle is tried again from there (`sealed`), and only then from a
+  second mark outside, after more training. It stops with the Champion beaten
+  and still talking: **the Hall of Fame writes the save by itself**, and that
+  is the player's to walk into.
 - Running from the ghost Marowak only brings it back, so the rule about not
   bothering with the weak does not apply to it (`battle.ghost`).
 

@@ -66,6 +66,7 @@ const WANTED = {
   // Thumb, so the running value is the symbol with the low bit set.
   HandleInputChooseAction: "the action menu is up",
   HandleInputChooseMove: "the move list is up",
+  HandleInputChooseTarget: "two against two, and which of them to hit is being asked",
   WaitForMonSelection: "the in-battle party menu is up",
   // Learning a fifth move. The game asks two yes/no questions with the cursor
   // on YES, and A on the first one deletes a move for good.
@@ -119,7 +120,7 @@ const WANTED = {
 
 /** Symbols that are Thumb code rather than data: the pointer has bit 0 set. */
 const CODE = new Set([
-  "HandleInputChooseAction", "HandleInputChooseMove", "WaitForMonSelection", "Task_EvolutionScene",
+  "HandleInputChooseAction", "HandleInputChooseMove", "HandleInputChooseTarget", "WaitForMonSelection", "Task_EvolutionScene",
   "CB2_Overworld", "BattleMainCB2", "CB2_EvolutionSceneUpdate", "CB2_RunPokemonSummaryScreen",
   "CB2_UpdatePartyMenu", "CB2_BagMenuRun", "CB2_BuyMenu",
   "Task_ShopMenu", "Task_BuyMenu", "Task_BuyHowManyDialogueHandleInput", "Task_HandleChooseMonInput",

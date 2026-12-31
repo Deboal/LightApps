@@ -27,8 +27,8 @@ const steps = JSON.parse(json);
 const party = machine.look().party;
 const wrong = problemsWith({ steps }, { party, world: atlas, atlas: guide });
 if (wrong.length) { console.log(`FAIL  ${wrong.join("; ")}`); process.exit(1); }
-let mark = null;
-const run = planRunner({ steps }, { world: atlas, atlas: guide, io: { mark: () => { mark = machine.snapshot(); }, rewind: () => machine.restore(mark) } });
+const marks = {};
+const run = planRunner({ steps }, { world: atlas, atlas: guide, io: { mark: (name = "step") => { marks[name] = machine.snapshot(); }, rewind: (name = "step") => machine.restore(marks[name]) } });
 const began = machine.frames;
 const spent = () => ((machine.frames - began) / 3600).toFixed(1);
 let out = null;

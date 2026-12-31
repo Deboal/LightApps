@@ -40,6 +40,8 @@ const VERBS = ["go", "heal", "lead", "train", "evs", "catch", "pickup", "buy", "
 /** The ones that need to know what is in the world as well as where. */
 const WORLDLY = ["pickup", "buy", "use", "fight", "story"];
 const many = (n) => (n > 1 ? `${n} × ` : "");
+/** How often to go back for one battle that cannot be got ready for again. */
+const SEALED_TRIES = 7;
 const plainName = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 /** A step in words, for the list on screen. */
@@ -94,6 +96,10 @@ export function prepare(plan, { state, world, atlas }) {
   for (const step of plan.steps) {
     if (step.do === "story" && goalOf(step.goal)) { first(chainTo(goalOf(step.goal), state)); continue; }
     let test = null;
+    // Four rooms and a Champion, one after another, and no way to one but
+    // through the others: whichever was asked for, it is the League.
+    const league = step.do === "fight" && goalOf(step.trainer);
+    if (league && league.also) { first(chainTo(league, state)); continue; }
     if (step.do === "fight" && plainName(step.trainer)) {
       test = (s) => called(atlas.survey(s, world), step, world).some((t) => t.status === "open" && t.steps >= 0);
       // Nobody of that name, or beaten: nothing in the story is the answer.
@@ -168,7 +174,7 @@ const inventory = (party) =>
  * a berry being eaten; one that has *become something else*, or appeared, was
  * a menu being pressed at.
  */
-export function damage(before, party, notes = []) {
+export function damage(before, party, notes = [], { lessons = false } = {}) {
   if (!party || party.some((m) => !m.record)) return null;
   for (const was of before) {
     // Clones share a key, so the nearest by experience is asked for.
@@ -176,7 +182,7 @@ export function damage(before, party, notes = []) {
     if (!now) return `${was.mon.name} is not in the party any more`;
     const moves = now.record.moves.map((v) => v.id);
     const lost = was.moves.filter((id) => id && !moves.includes(id));
-    if (lost.length && !notes.some((n) => n.startsWith(was.mon.name) && n.includes("in place of"))) {
+    if (lost.length && !lessons && !notes.some((n) => n.startsWith(was.mon.name) && n.includes("in place of"))) {
       return `${was.mon.name} lost a move`;
     }
     if (now.record.heldItem && now.record.heldItem !== was.item) return `${was.mon.name} is holding something it was not given`;
@@ -210,8 +216,9 @@ export function overswapped(before, state) {
  * Run a plan. The interface is the runner's -- `step(state)` answers with
  * `{ keys, done, reason }` -- so it stands wherever a runner stood.
  *
- * `io.mark()` takes a save state and `io.rewind()` goes back to it. Without
- * them a step is still retried, just never undone.
+ * `io.mark()` takes a save state and `io.rewind()` goes back to it, and each
+ * takes a name for a second one to be kept beside the first. Without them a
+ * step is still retried, just never undone.
  */
 export function planRunner(plan, { world = null, atlas = null, route = null, io = null, tries = TRIES } = {}) {
   const steps = plan.steps;
@@ -224,6 +231,12 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
   let attempt = 0;
   let current = null; // { run } or { trip }
   let losses = 0;
+  // Somewhere that locks behind the player: how far in, and how often the
+  // battle there has been lost.
+  let stage = null;
+  let again = 0;
+  let outside = null;
+  let returns = 0;
   let toughen = false;
   let shopped = false;
   let shop = null;
@@ -251,11 +264,13 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
    * Only from somewhere worth coming back to: in the open, with nothing gone
    * that was there when the step began.
    */
-  const checkpoint = (state) => {
+  const checkpoint = (state, { stage: at = null, outer = false } = {}) => {
     if (!io || !state.party || state.party.some((m) => !m.record) || state.inBattle || state.fieldLocked === true) return;
     if (damage(before, state.party, [...notes, ...(run() ? run().notes : [])])) return;
     before = inventory(state.party);
     io.mark();
+    if (outer) { io.mark("outer"); outside = before; }
+    if (at !== stage) { stage = at; again = 0; }
   };
 
   /** Which Pokémon a step is about, in the party as it is now. */
@@ -295,7 +310,7 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
     if (WORLDLY.includes(step.do)) {
       const doing = beginWorldly(step, state);
       if (typeof doing === "string") return doing;
-      current = { trip: drive(doing, { budget: 60 * 60 * 90 }) };
+      current = { trip: drive(doing, { budget: 60 * 60 * 60 * (step.do === "story" ? 8 : 1.5) }) };
     } else if (step.do === "go") current = { trip: drive(() => goSafely(world, world.standAt(step.place)), { budget: 60 * 60 * 90 }) };
     else if (step.do === "heal") current = { trip: drive(() => healTrip(world, { back: false })) };
     else if (step.do === "lead") current = { trip: drive(() => leadWith(want)) };
@@ -478,7 +493,9 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
 
       const result = current.trip ? out.result || {} : out;
       if (current.toughening) {
-        // Whatever came of the training, back to the one who won.
+        // Whatever came of the training, back to the one who won. Unless what
+        // came of it was losing to somebody else, which did not happen either.
+        if (result.lost && io) io.rewind();
         bank();
         current = null;
         attempt = 0;
@@ -490,8 +507,8 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
       bank();
       // One step puts somebody in the PC and gives up a move, and says so. One
       // of each is what was agreed to, and no more.
-      const swaps = step.do === "story" && goalOf(step.goal) && goalOf(step.goal).swaps;
-      const broken = swaps ? overswapped(before, state) : damage(before, party, notes);
+      const goal = step.do === "story" ? goalOf(step.goal) : null;
+      const broken = goal && goal.swaps ? overswapped(before, state) : damage(before, party, notes, { lessons: !!(goal && goal.lessons) });
       // Losing costs half the money and wakes up somewhere else. The game was
       // marked before the step began, so it never has to have happened.
       const lost = !!result.lost;
@@ -504,6 +521,10 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
         losses = 0;
         toughened = 0;
         shopped = false;
+        stage = null;
+        again = 0;
+        outside = null;
+        returns = 0;
         at += 1;
         want = null;
         if (at >= steps.length) {
@@ -515,6 +536,25 @@ export function planRunner(plan, { world = null, atlas = null, route = null, io 
       const why = broken ? `${broken}, so the game was put back`
         : lost ? `${result.reason || "it lost"}${io ? ", so the game was put back to before it" : ""}`
         : result.reason || "it did not work";
+      // Behind a locked door there is no shop and nowhere to train. The same
+      // battle again, a different moment, is worth a good few tries, because
+      // so much of one is luck. After that it is back outside to do better.
+      if (goal && goal.sealed && lost && outside && io) {
+        stops.push(why);
+        again += 1;
+        if (again <= SEALED_TRIES) { io.rewind(); idle = again * 37; return { keys: 0 }; }
+        if (returns < 4) {
+          returns += 1;
+          io.rewind("outer");
+          before = outside;
+          stage = null;
+          again = 0;
+          current = { toughening: true, trip: drive(() => goal.toughen(world, atlas, returns), { budget: 60 * 60 * 60 * 6 }) };
+          notes.push(`It kept losing, so the team trained some more first`);
+          return { keys: 0 };
+        }
+        return over({ reason: why, failed: at, exhausted: true });
+      }
       if ((broken || lost) && io) io.rewind();
       // Some answers do not improve with asking: no balls, no such Pokémon
       // here, nobody left standing, no way to walk there.

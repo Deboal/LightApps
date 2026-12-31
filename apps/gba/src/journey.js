@@ -15,7 +15,7 @@
 
 import { BTN, cursorStep } from "./buttons.js";
 import { hold, settle, tap, beat } from "./drive.js";
-import { medic } from "./medicine.js";
+import { captain } from "./captain.js";
 import { movePicker, spent } from "./policy.js";
 import { MENU } from "./game.js";
 import { sameMon, slotOfMon } from "./recovery.js";
@@ -53,7 +53,7 @@ const whole = (party) =>
  * or has nothing left to hit with. Fighting is also the better trade on the
  * way somewhere: the trainers are worth more than the wild Pokémon walked past.
  */
-export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 60 * 10, potions = false } = {}) {
+export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 60 * 10, potions = false, raising = null, learning = null } = {}) {
   // Running is free when it works and impossible when it does not. So "run"
   // is a preference, not a plan: try it, and once enough turns have gone by
   // with the battle still going, this is a trainer and the only way out is
@@ -68,8 +68,10 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
   let down = 0;
   let judged = false;
   const picker = movePicker();
-  const nurse = potions ? medic() : null;
-  for (let frame = 0; frame < limit; frame++) {
+  // For a battle that matters, or one somebody is being brought up in.
+  const lead = potions || raising ? captain({ raising, items: potions }) : null;
+  // Forty-five turns with LORELEI is nothing being wrong.
+  for (let frame = 0; frame < (potions ? limit * 5 : limit); frame++) {
     if (!state || !state.inBattle) return { ok: true, frames: frame };
     const on = beat(frame);
     // Everybody down, and for long enough to be sure of it. What happens next
@@ -92,10 +94,11 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
       state = yield frame % 20 < 4 ? (turn ? cursorStep(state.battle.action, 3) || BTN.A : BTN.B) : 0;
       continue;
     }
-    const answer = learnKeys(state, on);
+    const answer = learnKeys(state, on, { decide: learning });
     if (answer !== null) { state = yield answer; continue; }
-    const dose = nurse ? nurse.keys(state, frame) : null;
-    if (dose !== null) { state = yield dose; continue; }
+    const order = lead ? lead.keys(state, frame) : null;
+    if (order !== null) { state = yield order; continue; }
+    if (lead && lead.leave) running = true;
     const battle = state.battle;
     if (battle && battle.menu === "party") {
       const send = sendOutKeys(state, on);
@@ -123,6 +126,8 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
       state = yield on ? BTN.A : 0;
       continue;
     }
+    // Which of two to hit. The one under the cursor is standing.
+    if (battle.menu === "target") { state = yield on ? BTN.A : 0; continue; }
     if (battle.menu === "action") {
       // Counted by the game asking again, and it covers being hurt as well as
       // being in a hurry: what cannot be run from has to be fought.
@@ -150,7 +155,7 @@ export function* throughBattle({ runBelow = 0.3, prefer = "fight", limit = 60 * 
         state = yield on ? BTN.B : 0;
         continue;
       }
-      const want = picker.pick(fighter, state.fight && state.fight.foe, battle.turn);
+      const want = picker.pick(fighter, state.fight && state.fight.foe, battle.turn, lead ? lead.choose(state) : undefined);
       const step = want ? cursorStep(battle.cursor, want.index) : 0;
       if (on && !step && want) picker.took(want.index);
       state = yield on ? (step || BTN.A) : 0;
@@ -188,7 +193,7 @@ function* launch(tile) {
  * Pokémon that will interrupt halfway. So the plan is a proposal: press
  * towards the next tile, and only advance when the player is actually on it.
  */
-export function* walkPath(tiles, { patience = PATIENCE, onStep = null, trees = [], careful = false, serious = false } = {}) {
+export function* walkPath(tiles, { patience = PATIENCE, onStep = null, trees = [], careful = false, serious = false, raising = null } = {}) {
   let index = 0;
   let thrown = null; // where a spinner was stepped onto, and how long since it moved us
   let tries = 0;
@@ -199,7 +204,7 @@ export function* walkPath(tiles, { patience = PATIENCE, onStep = null, trees = [
   while (index < tiles.length) {
     if (!state) { state = yield 0; continue; }
     if (state.inBattle) {
-      const out = yield* throughBattle({ potions: serious });
+      const out = yield* throughBattle({ potions: serious, ...raising });
       if (!out.ok) return out;
       tries = 0;
       state = yield 0;
@@ -301,6 +306,7 @@ const FLAG_LIFT = 0x2a5;
 const SILPH_SCOPE = 359;
 const CARD_KEY = 355;
 const SURF = 57;
+const STRENGTH = 70;
 const flagged = (id) => (s) => !!s.flag && s.flag(id);
 
 const TEA = { what: "a thirsty guard", story: "TEA", needs: ["TEA, from an old woman in Celadon City"], open: (s) => s.tea };
@@ -315,6 +321,7 @@ const GATES = {
   RocketHideout_B1F: { what: "a hidden staircase", story: "ROCKET HIDEOUT", needs: ["the switch behind a poster in the Game Corner"], open: flagged(FLAG_HIDEOUT_OPEN) },
   // Not a wall: ghosts, from here up, that nothing can touch.
   PokemonTower_3F: { what: "ghosts nothing can hurt", story: "SILPH SCOPE", needs: ["the SILPH SCOPE, from the Rocket Hideout"], open: (s) => !!s.has && s.has(SILPH_SCOPE) },
+  CeruleanCave_1F: { what: "somebody standing in the mouth of a cave", needs: ["the Champion beaten, and more besides on the islands to the south"], open: flagged(0x05c) },
   Route17: { what: "Cycling Road", needs: ["a BICYCLE, which it cannot ride yet"], open: () => false },
 };
 
@@ -323,6 +330,11 @@ const BARRIERS = [
   ["RocketHideout_B1F", [[20, 19], [21, 19], [20, 20], [21, 20]], [0x66a]],
   ["RocketHideout_B4F", [[17, 12], [18, 12], [17, 13], [18, 13]], [0x66e, 0x66f]],
 ];
+/** Tiles somebody is waiting behind, once a story variable says they are, and
+ *  the flags of which any one says they have been seen to. Walked onto on
+ *  purpose or not at all: a trip across Route 22 to go and train for him used
+ *  to be how he was met. */
+const AMBUSHES = [["Route22", [[33, 4], [33, 5], [33, 6]], 0x4054, 3, [0x6b3, 0x6b4, 0x6b5]]];
 /** Things asleep in the road, and the flag that says they have gone. */
 const SLEEPERS = [["Route12", 14, 70, 0x054], ["Route16", 31, 13, 0x080]];
 /** Lifts, and what makes them go. One not listed is not used. */
@@ -356,6 +368,11 @@ export const canSurf = (state) =>
   !!state && !!(state.badges & 16) && (!!state.surfs ||
   (state.party || []).some((mon) => mon.record && mon.record.moves.some((m) => m.id === SURF)));
 
+/** Whether somebody can push a boulder, and the fourth badge to be let. */
+export const canPush = (state) =>
+  !!state && !!(state.badges & 8) && (!!state.pushes ||
+  (state.party || []).some((mon) => mon.record && mon.record.moves.some((m) => m.id === STRENGTH)));
+
 /** What this player can and cannot get past, as options for a route search. */
 export function access(world, state) {
   const find = (name) => world.meta.maps.findIndex((m) => m.name === name);
@@ -363,12 +380,26 @@ export function access(world, state) {
   const has = (id) => !!state && !!state.flag && state.flag(id);
   const walls = new Set();
   for (const [name, tiles, flags] of BARRIERS) if (!flags.every(has)) for (const [x, y] of tiles) walls.add(key(name, x, y));
+  for (const [name, tiles, id, at, beaten] of AMBUSHES) {
+    if (state && state.var && state.var(id) === at && !beaten.some(has)) for (const [x, y] of tiles) walls.add(key(name, x, y));
+  }
   const moved = new Set(SLEEPERS.filter((s) => has(s[3])).map(([name, x, y]) => key(name, x, y)));
   for (const m of world.meta.maps) for (const [x, y, what, gone] of m.o || []) if (gone && has(gone)) moved.add(`${m.g}/${m.n}:${x},${y}`);
   // A tile that turns with a flag: closed ones are walls once it is set, and
   // open ones are a way through.
   const floors = new Set();
-  for (const m of world.meta.maps) for (const [x, y, turned, open] of m.v || []) if (has(turned)) (open ? floors : walls).add(`${m.g}/${m.n}:${x},${y}`);
+  for (const m of world.meta.maps) for (const [x, y, turned, open] of m.v || []) {
+    // A rock barrier is there until a boulder has been left on its switch.
+    if (open === 2) { if (!(state && state.var && state.var(turned) === 100)) walls.add(`${m.g}/${m.n}:${x},${y}`); }
+    else if (has(turned)) (open ? floors : walls).add(`${m.g}/${m.n}:${x},${y}`);
+  }
+  // A boulder that has been pushed is where it is and not where it started.
+  // Only while it is near: the game forgets one that has gone out of sight.
+  for (const o of (state && state.objects) || []) {
+    if (!o.boulder || (o.x === o.homeX && o.y === o.homeY)) continue;
+    moved.add(`${o.mapGroup}/${o.mapNum}:${o.homeX},${o.homeY}`);
+    walls.add(`${o.mapGroup}/${o.mapNum}:${o.x},${o.y}`);
+  }
   const rides = new Set(Object.entries(LIFTS).filter(([, runs]) => state && runs(state)).map(([name]) => find(name)));
   return { avoid: closedTo(world, state), cut: canCut(state), walls, moved, rides, floors, surf: canSurf(state), take: true, key: !!state && !!state.has && state.has(CARD_KEY) };
 }
@@ -455,7 +486,7 @@ export function* cutDown(way) {
  * is shut and the trip is planned around it, which covers the story gates
  * nobody has written down.
  */
-export function* goTo(world, target, { hops = 24, patience = PATIENCE, careful = false, until = null, serious = false } = {}) {
+export function* goTo(world, target, { hops = 24, patience = PATIENCE, careful = false, until = null, serious = false, raising = null } = {}) {
   const targets = [].concat(target);
   const refused = new Set();
   let shut = null;
@@ -474,7 +505,7 @@ export function* goTo(world, target, { hops = 24, patience = PATIENCE, careful =
   for (let hop = 0; hop < 400 && wasted < hops; hop++) {
     let state = yield 0;
     if (state && state.inBattle) {
-      const out = yield* throughBattle({ potions: serious });
+      const out = yield* throughBattle({ potions: serious, ...raising });
       if (!out.ok) return out;
       continue;
     }
@@ -490,6 +521,8 @@ export function* goTo(world, target, { hops = 24, patience = PATIENCE, careful =
     // trip should not be planned on one.
     const pass = access(world, state);
     if (!shut) { shut = new Set(pass.avoid); story = pass.avoid; able = pass; }
+    // Somewhere named to the tile is somewhere that is meant.
+    for (const t of targets) if (t.x !== undefined) { pass.walls.delete(`${t.mapGroup}/${t.mapNum}:${t.x},${t.y}`); able.walls.delete(`${t.mapGroup}/${t.mapNum}:${t.x},${t.y}`); }
     for (const at of story) if (!pass.avoid.has(at)) shut.delete(at);
     able.cut = able.cut || pass.cut;
     able.key = able.key || pass.key;
@@ -539,7 +572,7 @@ export function* goTo(world, target, { hops = 24, patience = PATIENCE, careful =
     if (!plan.ride) rode = null;
 
     if (plan.tiles.length) {
-      const walked = yield* walkPath(plan.tiles, { patience, trees: plan.trees, careful, serious });
+      const walked = yield* walkPath(plan.tiles, { patience, trees: plan.trees, careful, serious, raising });
       if (!walked.ok) {
         if (walked.blocked) {
           const map = `${here.map.mapGroup}/${here.map.mapNum}`;
@@ -607,12 +640,19 @@ export const centresOf = (world) => world.meta.centres.map((c) => ({ ...world.pl
  * If there is no Centre to be had it presses on: hurt and walking beats
  * standing still.
  */
-export function* goSafely(world, target, options = {}) {
+export function* goSafely(world, target, { mend = null, ...options } = {}) {
   let careful = true;
   for (let leg = 0; leg < 14; leg++) {
     const out = yield* goTo(world, target, { ...options, careful });
     if (!out.tired) return out;
-    const there = yield* goTo(world, centresOf(world));
+    // Out of the bag, where walking to a nurse would undo the way here.
+    if (mend) {
+      const better = yield* mend();
+      if (better.lost) return better;
+      if (!better.ok) careful = false;
+      continue;
+    }
+    const there = yield* goTo(world, centresOf(world), { raising: options.raising });
     if (there.lost) return there;
     if (!there.ok) { careful = false; continue; }
     yield* settle(60);

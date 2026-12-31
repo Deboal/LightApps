@@ -51,6 +51,10 @@ const CATCHER = 0x58;
  *  solid; pressing into it from the right side carries you over it. */
 const LEDGE = { 0x3b: 0, 0x3a: 1, 0x39: 2, 0x38: 3 };
 
+/** Open ground with a side that cannot be crossed, in or out: the lip of a
+ *  drop. A bit a direction, in the order DOWN UP LEFT RIGHT. */
+const SIDES = { 0x30: 8, 0x31: 4, 0x32: 2, 0x33: 1, 0x34: 10, 0x35: 6, 0x36: 9, 0x37: 5 };
+
 /**
  * What it takes to use a warp, by the tile it sits on.
  *
@@ -82,6 +86,17 @@ const flagOf = (() => {
   const text = read("include/constants/flags.h").toString("utf8");
   return (name) => {
     if (!name || name === "0") return 0;
+    const found = text.match(new RegExp(`#define ${name}\\s+(0x[0-9A-Fa-f]+)`));
+    if (!found) throw new Error(`no number for ${name}`);
+    return Number(found[1]);
+  };
+})();
+
+/** A story variable's number. They start at 0x4000, well clear of the flags, so
+ *  one number says which of the two it is. */
+const varOf = (() => {
+  const text = read("include/constants/vars.h").toString("utf8");
+  return (name) => {
     const found = text.match(new RegExp(`#define ${name}\\s+(0x[0-9A-Fa-f]+)`));
     if (!found) throw new Error(`no number for ${name}`);
     return Number(found[1]);
@@ -157,6 +172,7 @@ for (const layout of layoutsJson) {
   const ledges = [];
   const spins = [];
   const catches = [];
+  const sides = [];
   for (let i = 0; i < count; i++) {
     const cell = blocks.readUInt16LE(i * 2);
     const behaviour = behaviourOf(cell & METATILE);
@@ -165,6 +181,7 @@ for (const layout of layoutsJson) {
     if (behaviour in LEDGE) ledges.push([i, LEDGE[behaviour]]);
     if (behaviour in SPINNER) spins.push([i, SPINNER[behaviour]]);
     if (behaviour === CATCHER) catches.push(i);
+    if (behaviour in SIDES && (cell & COLLISION) === 0) sides.push([i, SIDES[behaviour]]);
     const open = (cell & COLLISION) === 0 && !WATER.has(behaviour) && !(behaviour in SPINNER) && !(behaviour in LEDGE);
     const grass = GRASS.has(behaviour);
     // Two bits: 0 wall, 1 floor, 2 water, 3 grass.
@@ -173,7 +190,7 @@ for (const layout of layoutsJson) {
   }
 
   layoutIndex.set(layout.id, layouts.length);
-  layouts.push({ id: layout.id, w: width, h: height, at: offset, j: ledges, s: spins, p: catches });
+  layouts.push({ id: layout.id, w: width, h: height, at: offset, j: ledges, s: spins, p: catches, b: sides });
   heights.push(height4);
   behaviours.push(seen);
   blobs.push(packed);
@@ -248,6 +265,10 @@ const doorsOf = (m) => {
  *
  * `[x, y, flag, open]`, where `open` is what the tile is once the flag is
  * set. Only the ones that differ from the map as drawn.
+ *
+ * And the rock barriers of Victory Road, which come the other way round: drawn
+ * open, and shut when the map loads unless a variable says a boulder is on the
+ * switch. Those have the variable for a flag and 2 for `open`: a wall until.
  */
 const mansionScripts = read("data/scripts/pokemon_mansion.inc").toString("utf8");
 const turningOf = (m) => {
@@ -273,6 +294,14 @@ const turningOf = (m) => {
       if (/SWITCH_STATE|GYM_QUIZ/.test(flag) && !/Trainer/.test(label)) tiles(label, flag);
     }
     if (!out.length) throw new Error(`${m.name}: nothing turns`);
+  }
+  if (/^VictoryRoad_/.test(m.name)) {
+    for (const [, name, label] of own.matchAll(/call_if_ne (VAR_\w+), 100, (\w+)/g)) {
+      const from = own.indexOf(`${label}::`);
+      const body = own.slice(from, own.indexOf("return", from));
+      for (const [, x, y] of body.matchAll(/setmetatile\s+(\d+),\s*(\d+),\s*\w+,\s*1/g)) out.push([Number(x), Number(y), varOf(name), 2]);
+    }
+    if (!out.length) throw new Error(`${m.name}: no barriers`);
   }
   return out;
 };
@@ -308,7 +337,7 @@ const out = {
   // would be confidently, invisibly wrong.
   games: ["BPRE", "BPRG"],
   bin: { tiles: bin.length },
-  layouts: layouts.map((l) => ({ id: l.id, w: l.w, h: l.h, at: l.at, e: l.e, ...(l.j.length ? { j: l.j } : {}), ...(l.s.length ? { s: l.s, p: l.p } : {}) })),
+  layouts: layouts.map((l) => ({ id: l.id, w: l.w, h: l.h, at: l.at, e: l.e, ...(l.j.length ? { j: l.j } : {}), ...(l.s.length ? { s: l.s, p: l.p } : {}), ...(l.b.length ? { b: l.b } : {}) })),
   maps: maps.map((m) => ({
     g: m.g,
     n: m.n,
@@ -327,7 +356,12 @@ const out = {
     ...((v) => (v.length ? { v } : {}))(turningOf(m)),
     ...((o) => (o.length ? { o } : {}))((m.json.object_events || [])
       .filter((e) => OBSTACLE[e.graphics_id])
-      .map((e) => (OBSTACLE[e.graphics_id] === "ball" ? [e.x, e.y, "ball", flagOf(e.flag)] : [e.x, e.y, OBSTACLE[e.graphics_id]]))
+      .map((e) => {
+        const what = OBSTACLE[e.graphics_id];
+        // Two of Victory Road's are the one boulder, before and after it falls.
+        const gone = what === "ball" || what === "boulder" ? flagOf(e.flag) : 0;
+        return gone || what === "ball" ? [e.x, e.y, what, gone] : [e.x, e.y, what];
+      })
       .concat(doorsOf(m))),
     c: (m.json.connections || [])
       .filter((c) => DIRS[c.direction] !== undefined && mapIndex.has(c.map))
