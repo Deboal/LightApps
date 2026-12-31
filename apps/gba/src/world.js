@@ -127,7 +127,7 @@ export function world(meta, tiles) {
     m.w.forEach((w) => { if ((w[2] >= 0 || m.r) && w[4] !== 9) warps.set(w[1] * l.w + w[0], w); });
     const things = new Map((m.o || []).map(([x, y, what]) => [y * l.w + x, what]));
     const made = {
-      m, w: l.w, h: l.h, ledge, warps, things, spin: new Map(l.s || []), stop: new Set(l.p || []),
+      m, w: l.w, h: l.h, ledge, warps, things, spin: new Map(l.s || []), stop: new Set(l.p || []), sides: new Map(l.b || []),
       open: (i) => ((tiles[l.at + (i >> 2)] >> ((i & 3) * 2)) & FLOOR) !== 0,
       water: (i) => ((tiles[l.at + (i >> 2)] >> ((i & 3) * 2)) & 3) === WATER,
       height: (i) => (l.e === undefined ? 0 : (tiles[l.e + (i >> 1)] >> ((i & 1) * 4)) & 15),
@@ -234,6 +234,11 @@ export function world(meta, tiles) {
         const turned = !!floors && floors.has(`${t.m.g}/${t.m.n}:${tx},${ty}`);
         if (!forced && !t.open(j) && !turned && !(wet && surf)) return false;
         if (barred(t, j, tx, ty)) return false;
+        // The lip of a drop, from either side of it.
+        if (!forced) {
+          const way = code >= 8 ? code - 8 : code - 1;
+          if ((c.sides.get(i) >> way) & 1 || (t.sides.get(j) >> (way ^ 1)) & 1) return false;
+        }
         if (blocked && blocked.has(`${t.m.g}/${t.m.n}:${tx},${ty}`)) return false;
         // The game's rule: 0 joins anything, 15 is a bridge that keeps
         // whatever height you came at, and otherwise heights must agree.
@@ -401,6 +406,15 @@ export function world(meta, tiles) {
       return entered.get(index);
     };
     return { steps, any };
+  };
+
+  /** One tile, for whoever has to think about it a tile at a time. */
+  const tile = (index, x, y) => {
+    const c = cellsOf(index);
+    if (!c || x < 0 || y < 0 || x >= c.w || y >= c.h) return null;
+    const i = y * c.w + x;
+    const warp = c.warps.get(i);
+    return { open: c.open(i), height: c.height(i), warp: warp ? warp[4] : -1, ledge: c.ledge.has(i), sides: c.sides.get(i) || 0, thing: c.things.get(i) || null };
   };
 
   /** One map for drawing: its size, and what kind of ground each tile is. */
@@ -615,7 +629,7 @@ export function world(meta, tiles) {
   };
 
   return {
-    meta, covers, mapAt, gridOf, travel, reach, reached, ground, mapsNear, standAt,
+    meta, covers, mapAt, gridOf, travel, reach, reached, ground, tile, mapsNear, standAt,
     grassOn, place, indexOf, placesNear, grindSpot, grassPatch, centreInside,
   };
 }

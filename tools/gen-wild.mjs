@@ -74,19 +74,38 @@ for (const e of table.encounters) {
 const STATS = ["HP", "Attack", "Defense", "Speed", "SpAttack", "SpDefense"];
 const yields = {};
 const bases = {};
+const worth = {};
 for (const [, name, body] of read("src/data/pokemon/species_info.h").matchAll(/\[SPECIES_(\w+)\]\s*=\s*\{([\s\S]*?)\n\s{4}\}/g)) {
   if (!(name in ids) || !/evYield_HP/.test(body)) continue;
   const n = (field) => Number(body.match(new RegExp(`\\.${field}\\s*=\\s*(\\d+)`))[1]);
   yields[ids[name]] = STATS.map((s) => n(`evYield_${s}`)).join("");
   bases[ids[name]] = STATS.map((s) => n(`base${s}`));
+  worth[ids[name]] = n("expYield");
 }
 
-// Who can be taught to carry somebody over water.
-const surfers = [];
+// Which machines each species can use: a bit a machine, TM01 the lowest and
+// HM08 the highest, in hexadecimal because it does not fit in a number.
+const machines = {};
 for (const [, name, body] of read("src/data/pokemon/tmhm_learnsets.h").matchAll(/\[SPECIES_(\w+)\]\s*=\s*TMHM_LEARNSET\(([\s\S]*?)\),/g)) {
-  if (body.includes("HM03_SURF") && name in ids) surfers.push(ids[name]);
+  if (!(name in ids)) continue;
+  let bits = 0n;
+  for (const [, kind, n] of body.matchAll(/TMHM\((TM|HM)(\d\d)_/g)) bits |= 1n << BigInt(Number(n) - 1 + (kind === "HM" ? 50 : 0));
+  machines[ids[name]] = bits.toString(16);
 }
-if (surfers.length < 50) throw new Error("the learnsets did not parse");
+if (Object.values(machines).filter((m) => (BigInt(`0x${m}`) >> 52n) & 1n).length < 50) throw new Error("the learnsets did not parse");
+const teaches = {};
+{
+  const moves = {};
+  for (const [, name, n] of read("include/constants/moves.h").matchAll(/#define MOVE_(\w+)\s+(\d+)\b/g)) moves[name] = Number(n);
+  const items = {};
+  for (const [, name, n] of read("include/constants/items.h").matchAll(/#define ITEM_((?:TM|HM)\d\d)\s+(\d+)\b/g)) items[name] = Number(n);
+  const order = read("src/data/party_menu.h").match(/sTMHMMoves\[\][^{]*\{([\s\S]*?)\};/)[1];
+  [...order.matchAll(/MOVE_(\w+)/g)].forEach(([, move], i) => {
+    const item = items[i < 50 ? `TM${String(i + 1).padStart(2, "0")}` : `HM${String(i - 49).padStart(2, "0")}`];
+    teaches[item] = moves[move];
+  });
+}
+if (Object.keys(teaches).length !== 58) throw new Error("the machines did not parse");
 
 const out = `// wild.js -- generated from pokefirered by tools/gen-wild.mjs. Do not hand-edit.
 
@@ -107,11 +126,27 @@ export const TYPES = ${JSON.stringify([...names].map((_, i) => types[i] || 0))};
  *  Special Attack, Special Defense. The order is the game's. */
 export const EV_YIELD = ${JSON.stringify([...names].map((_, i) => yields[i] || 0))};
 
+/** Experience for beating one, before its level is counted. */
+export const EXP_YIELD = ${JSON.stringify([...names].map((_, i) => worth[i] || 0))};
+
 /** Base stats in the same order. */
 export const BASE = ${JSON.stringify([...names].map((_, i) => bases[i] || 0))};
 
-/** Species that can learn SURF. */
-export const CAN_SURF = new Set(${JSON.stringify(surfers)});
+/** Which machines each species can use: a bit a machine, TM01 the lowest. */
+const MACHINES = ${JSON.stringify([...names].map((_, i) => machines[i] || 0))};
+
+/** The move each machine teaches, by item id. */
+export const TEACHES = ${JSON.stringify(teaches)};
+const TM01 = 289;
+
+/** Whether a species can be taught what an item teaches. */
+export const canLearn = (species, item) => {
+  const bits = MACHINES[species];
+  if (!TEACHES[item] || !bits) return false;
+  const at = item - TM01;
+  // A digit is four of them, counting from the right.
+  return ((parseInt(bits[bits.length - 1 - (at >> 2)] || "0", 16) >> (at & 3)) & 1) === 1;
+};
 
 /** Type matchups that are not ordinary, as "attacking/defending". */
 const CHART = ${JSON.stringify(chart)};

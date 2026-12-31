@@ -5,7 +5,7 @@
 // against the flags of the game that is running. Together they are the thing a
 // strategy guide cannot be: a guide that knows what you have done.
 
-import { access, gatesShut } from "./journey.js";
+import { access, canPush, gatesShut } from "./journey.js";
 
 export async function loadAtlas(url = "assets/atlas.json", { fetch: get = fetch } = {}) {
   const r = await get(url);
@@ -132,7 +132,7 @@ export function atlas(data) {
           if (!pass.moved.has(`${m.g}/${m.n}:${x},${y}`)) out.push({ what: "a sleeping SNORLAX", map: m.name, index, x, y, needs: ["the POKé FLUTE"], story: m.name === "Route12" ? "SNORLAX" : null });
         }
         else if (what === "rock") out.push({ what: "a cracked rock", map: m.name, index, x, y, needs: ["ROCK SMASH and the Marsh Badge"] });
-        else if (what === "boulder") out.push({ what: "a boulder", map: m.name, index, x, y, needs: ["STRENGTH and the Rainbow Badge"] });
+        else if (what === "boulder" && !canPush(state) && !pass.moved.has(`${m.g}/${m.n}:${x},${y}`)) out.push({ what: "a boulder", map: m.name, index, x, y, needs: ["STRENGTH and the Rainbow Badge"], story: /^VictoryRoad/.test(m.name) ? "VICTORY ROAD" : null });
       }
     });
     for (const gate of gatesShut(world, state)) {

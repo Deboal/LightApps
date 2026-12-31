@@ -10,9 +10,11 @@
 // is marked before it starts, so losing to Giovanni costs the walk back to
 // Giovanni and not the LIFT KEY as well.
 
-import { approach, fight, ready, seeThrough, speak, walkInto } from "./actions.js";
-import { bringIn, surferFor, teach } from "./boxes.js";
-import { access, canSurf, choose, goSafely, goTo, hearOut, pressUntil } from "./journey.js";
+import { FOR_A_CAVE, approach, fight, provision, ready, seeThrough, speak, tend, walkInto } from "./actions.js";
+import { pushTo } from "./boulders.js";
+import { league, lessons, prepareTeam, readyForLeague } from "./champion.js";
+import { bringIn, pusherFor, surferFor, teach } from "./boxes.js";
+import { access, canPush, canSurf, choose, goSafely, goTo, hearOut, pressUntil } from "./journey.js";
 import { BTN } from "./buttons.js";
 import { hold, settle } from "./drive.js";
 import { pressing } from "./switches.js";
@@ -21,7 +23,11 @@ const LIFT_KEY = 356;
 const SILPH_SCOPE = 359;
 const CARD_KEY = 355;
 const HM_SURF = 341;
+const HM_STRENGTH = 342;
 const MOVE_SURF = 57;
+const MOVE_STRENGTH = 70;
+const GOLD_TEETH = 0x189;
+const AT_THE_LEAGUE = 0x899;
 const SAFARI = 0x800;
 const SWITCH = 0x26c;
 const SECRET_KEY = 0x1a8;
@@ -70,26 +76,89 @@ function* leaveSafari(world, gate) {
   return inSafari(yield* settle(10)) ? { ok: false, reason: "could not get out of the Safari Zone" } : { ok: true };
 }
 
+/**
+ * Fetch something from inside the Safari Zone: pay, walk to it, and come out.
+ *
+ * Six hundred steps a visit, and being called back early is another visit and
+ * not a failure.
+ */
+function* safari(world, atlas, thing, done, extra = null) {
+  const centre = at(world, atlas, "SafariZone_Center", 26, 29);
+  const gate = at(world, atlas, "FuchsiaCity_SafariZone_Entrance", 4, 4);
+  for (let visit = 0; visit < 3 && !done(yield* settle(10)); visit++) {
+    const state = yield* settle(10);
+    if (!flag(SAFARI)(state)) {
+      if (state.bag && state.bag.money < 500) return { ok: false, final: true, reason: "the Safari Zone costs ₽500 and there is not that much" };
+      const well = yield* ready(world);
+      if (!well.ok) return well;
+      const there = yield* goSafely(world, { mapGroup: gate.mapGroup, mapNum: gate.mapNum, x: 4, y: 4 });
+      if (!there.ok) return there;
+      // The turnstile stops whoever walks up to it and asks for the money.
+      yield* hold(BTN.UP, 30);
+      const yes = yield* reply(0);
+      if (!yes.ok) return yes;
+      const seen = yield* seeThrough();
+      if (!seen.ok) return seen;
+      yield* settle(60);
+    }
+    const got = yield* speak(world, thing, done);
+    if (got.lost) return got;
+    // Something else worth having on the way out. Not getting it is no harm.
+    if (got.ok && extra && !extra.done(yield* settle(10))) yield* speak(world, extra.thing, extra.done);
+  }
+  if (!done(yield* settle(10))) return { ok: false, reason: "did not get that far before the Safari Zone called time" };
+  return yield* leaveSafari(world, { mapGroup: centre.mapGroup, mapNum: centre.mapNum });
+}
+
+/** One of the Leaders, as a thing to be done: the badge is what the story wants. */
+const badge = (id, gym, x, y, bit, needs, text, why) => ({
+  id, text, why, needs, sets: [], badge: bit, done: (s) => !!(s.badges & bit),
+  *run(world, atlas, checkpoint) { return yield* fight(world, at(world, atlas, gym, x, y), { checkpoint }); },
+});
+
+/**
+ * Victory Road's boulders, in the order they have to be done: which, where it
+ * goes, and what says it has gone there. How to push them is worked out. The
+ * fourth is pushed down a hole, and is the fifth when it lands.
+ */
+const pressed = (id) => (s) => !!s.var && s.var(id) === 100;
+const BOULDERS = [
+  ["VictoryRoad_1F", 7, 18, 20, 16, pressed(0x4064)],
+  ["VictoryRoad_2F", 6, 17, 2, 19, pressed(0x4065)],
+  ["VictoryRoad_3F", 32, 5, 7, 7, pressed(0x4067)],
+  ["VictoryRoad_3F", 33, 18, 34, 18, (s) => flag(0x59)(s) && !flag(0x58)(s)],
+  ["VictoryRoad_2F", 33, 19, 14, 19, pressed(0x4066)],
+];
+const RIVAL = [435, 436, 437].map((n) => 0x500 + n);
+
 /** Everything in Pokémon Mansion that works the switch. */
 const STATUES = [["PokemonMansion_1F", 5, 5], ["PokemonMansion_2F", 2, 16], ["PokemonMansion_3F", 12, 5], ["PokemonMansion_B1F", 24, 29], ["PokemonMansion_B1F", 27, 5]];
 
 /** Get to one of `targets`, pressing whatever has to be pressed on the way. */
 function* byTheSwitches(world, atlas, targets) {
   const statues = STATUES.map(([name, x, y]) => { const t = at(world, atlas, name, x, y); return { mapGroup: t.mapGroup, mapNum: t.mapNum, x, y }; });
-  for (let turn = 0; turn < 12; turn++) {
+  let last = null;
+  for (let turn = 0; turn < 16; turn++) {
     const state = yield* settle(10);
     const way = pressing(world, state, targets, statues, SWITCH);
-    if (!way) return { ok: false, reason: "there is no way through the Mansion from here" };
-    if (!way.press.length) return yield* goSafely(world, targets);
+    if (!way) return last || { ok: false, reason: "there is no way through the Mansion from here" };
+    // A walk can break off to a nurse, and to come back in by the front door is
+    // to be on the wrong side of the doors again. So it is worked out afresh.
+    if (!way.press.length) {
+      last = yield* goSafely(world, targets);
+      if (last.ok || last.lost) return last;
+      continue;
+    }
     const was = state.flag(SWITCH);
     const met = yield* approach(world, { ...way.press[0], kind: "person" });
-    if (!met.ok) return met;
+    if (met.lost) return met;
+    if (!met.ok) { last = met; continue; }
     if (!met.battle) { const yes = yield* reply(0); if (!yes.ok) continue; }
     const seen = yield* seeThrough();
     if (!seen.ok) return seen;
     if ((yield* settle(10)).flag(SWITCH) === was) yield* settle(30);
   }
-  return { ok: false, reason: "the switches went round in circles" };
+  return last || { ok: false, reason: "the switches went round in circles" };
 }
 
 /** Blaine's six machines: where each is, its flag, and the row of the answer. */
@@ -207,31 +276,8 @@ export const STORY = [
     id: "HM SURF", text: "Get the SURF machine from the Safari Zone", why: "is what teaches a Pokémon to SURF",
     needs: ["SNORLAX"], sets: [0x239], done: (s) => flag(0x239)(s) && !flag(SAFARI)(s),
     *run(world, atlas) {
-      const centre = at(world, atlas, "SafariZone_Center", 26, 29);
-      const gate = at(world, atlas, "FuchsiaCity_SafariZone_Entrance", 4, 4);
-      for (let visit = 0; visit < 3 && !flag(0x239)(yield* settle(10)); visit++) {
-        const state = yield* settle(10);
-        if (!flag(SAFARI)(state)) {
-          if (state.bag && state.bag.money < 500) return { ok: false, final: true, reason: "the Safari Zone costs ₽500 and there is not that much" };
-          const well = yield* ready(world);
-          if (!well.ok) return well;
-          const there = yield* goSafely(world, { mapGroup: gate.mapGroup, mapNum: gate.mapNum, x: 4, y: 4 });
-          if (!there.ok) return there;
-          // The turnstile stops whoever walks up to it and asks for the money.
-          yield* hold(BTN.UP, 30);
-          const yes = yield* reply(0);
-          if (!yes.ok) return yes;
-          const seen = yield* seeThrough();
-          if (!seen.ok) return seen;
-          yield* settle(60);
-        }
-        // Three hundred steps of the six hundred a visit is good for. Being
-        // called back early is another visit and not a failure.
-        const got = yield* speak(world, at(world, atlas, "SafariZone_SecretHouse", 6, 5), flag(0x239));
-        if (got.lost) return got;
-      }
-      if (!flag(0x239)(yield* settle(10))) return { ok: false, reason: "did not get as far as the Secret House" };
-      return yield* leaveSafari(world, { mapGroup: centre.mapGroup, mapNum: centre.mapNum });
+      return yield* safari(world, atlas, at(world, atlas, "SafariZone_SecretHouse", 6, 5), flag(0x239),
+        { thing: at(world, atlas, "SafariZone_West", 28, 14), done: flag(GOLD_TEETH) });
     },
   },
   {
@@ -294,12 +340,120 @@ export const STORY = [
       return { ok: true };
     },
   },
+  badge("ERIKA", "CeladonCity_Gym", 6, 4, 8, [], "Beat Erika, whose badge lets Pokémon use STRENGTH", "lets a Pokémon use STRENGTH outside a battle"),
+  badge("SABRINA", "SaffronCity_Gym", 14, 11, 32, ["SILPH CO."], "Beat Sabrina in Saffron City", "is one of the eight badges the League asks for"),
+  badge("BLAINE", "CinnabarIsland_Gym", 5, 4, 64, ["BLAINE'S QUIZ"], "Beat Blaine on Cinnabar Island", "is one of the eight badges the League asks for"),
+  badge("GIOVANNI", "ViridianCity_Gym", 2, 2, 128, ["ERIKA", "KOGA", "SABRINA", "BLAINE"], "Beat Giovanni in Viridian City", "is the last badge, and opens the road to the League"),
+  {
+    id: "HM STRENGTH", text: "Get the STRENGTH machine from the Safari Warden", why: "is what teaches a Pokémon to push boulders",
+    needs: ["SNORLAX"], sets: [0x23a], done: (s) => flag(0x23a)(s) && !flag(SAFARI)(s),
+    *run(world, atlas) {
+      if (!flag(GOLD_TEETH)(yield* settle(10)) || flag(SAFARI)(yield* settle(10))) {
+        const got = yield* safari(world, atlas, at(world, atlas, "SafariZone_West", 28, 14), flag(GOLD_TEETH));
+        if (!got.ok) return got;
+      }
+      return yield* speak(world, at(world, atlas, "FuchsiaCity_WardensHouse", 3, 5), flag(0x23a));
+    },
+  },
+  {
+    id: "STRENGTH", text: "Teach somebody STRENGTH", why: "moves the boulders in Victory Road",
+    needs: ["ERIKA", "HM STRENGTH"], sets: [], pushes: true, swaps: true, done: canPush,
+    *run(world, atlas) {
+      let who = pusherFor(yield* settle(10));
+      if (!who) return { ok: false, final: true, reason: "nobody in the party or the PC can learn STRENGTH" };
+      let left = null;
+      if (!who.mon) {
+        const out = yield* bringIn(world, who.species);
+        if (!out.ok) return out;
+        left = out.left;
+        who = pusherFor(yield* settle(10));
+        if (!who || !who.mon) return { ok: false, reason: "they did not come out of the PC" };
+      }
+      const taught = who.ready ? { ok: true } : yield* teach(atlas, HM_STRENGTH, MOVE_STRENGTH, who.mon);
+      if (!taught.ok) return taught;
+      return { ok: true, reason: `${left ? `${left} went to the PC to make room. ` : ""}${who.mon.name} learned STRENGTH${taught.gave ? ` in place of ${taught.gave}` : ""}.` };
+    },
+  },
+  {
+    id: "RIVAL", text: "Beat your rival on Route 22", why: "is waiting on the only road to the League",
+    needs: ["GIOVANNI"], sets: [RIVAL[0]], lessons: true, done: (s) => RIVAL.some((f) => flag(f)(s)),
+    *run(world, atlas, checkpoint) {
+      // From here on everybody is as strong as the player is. The machines the
+      // Leaders gave away have been in the bag since they did.
+      const taught = yield* lessons(atlas);
+      if (!taught.ok) return taught;
+      const { mapGroup, mapNum } = at(world, atlas, "Route22", 33, 5);
+      const row = (x) => [4, 5, 6].map((y) => ({ mapGroup, mapNum, x, y })).filter((t) => world.gridOf(mapGroup, mapNum).at(t.x, t.y));
+      const won = yield* walkInto(world, row(34), row(33), this.done, { checkpoint, foe: "your rival" });
+      return won.ok && taught.reason ? { ...won, reason: `${taught.reason} Beat your rival.` } : won;
+    },
+  },
+  {
+    id: "VICTORY ROAD", text: "Get through Victory Road to the Pokémon League", why: "is the only way to the Elite Four",
+    needs: ["RIVAL", "SURF", "STRENGTH"], sets: [AT_THE_LEAGUE, 0x59], vars: [0x4064, 0x4065, 0x4066, 0x4067], done: flag(AT_THE_LEAGUE),
+    *run(world, atlas, checkpoint) {
+      // Eight trainers and no nurse, and going back for one undoes the boulders.
+      if (!pressed(0x4064)(yield* settle(10))) {
+        const stocked = yield* provision(world, atlas, FOR_A_CAVE, 0.25);
+        if (!stocked.ok) return stocked;
+      }
+      const well = yield* ready(world);
+      if (!well.ok) return well;
+      const place = (name) => { const { mapGroup, mapNum } = at(world, atlas, name, 0, 0); return { mapGroup, mapNum }; };
+      const mend = () => tend(atlas);
+      const league = place("IndigoPlateau_Exterior");
+      const inside = ["VictoryRoad_1F", "VictoryRoad_2F", "VictoryRoad_3F"].map(place);
+      const isIn = (s) => !!s.position && inside.some((m) => m.mapNum === s.position.map.mapNum && m.mapGroup === s.position.map.mapGroup);
+      for (let lap = 0; lap < 12; lap++) {
+        let state = yield* settle(20);
+        if (this.done(state)) return { ok: true };
+        if (!isIn(state)) {
+          const cave = yield* goSafely(world, inside[0], { until: this.done });
+          if (!cave.ok) return cave;
+          state = yield* settle(30);
+        }
+        // Each boulder home is worth coming back to.
+        if (checkpoint) checkpoint(state);
+        const next = BOULDERS.find((b) => !b[5](state));
+        if (!next) {
+          const out = yield* goSafely(world, league, { until: this.done, mend });
+          if (!out.ok) return out;
+          continue;
+        }
+        const [name, x, y, tx, ty, home] = next;
+        const pushed = yield* pushTo(world, { ...place(name), x, y }, { x: tx, y: ty }, home, { mend });
+        if (pushed.lost) return pushed;
+        if (!pushed.ok) {
+          if (!pushed.stuck) return pushed;
+          // In a corner. It goes back where it was when the floor is left.
+          const away = yield* goSafely(world, inside.filter((m) => m.mapNum !== place(name).mapNum), { mend });
+          if (!away.ok) return pushed;
+        }
+      }
+      return { ok: false, reason: "the boulders in Victory Road would not go where they have to" };
+    },
+  },
+  {
+    id: "TEAM", text: "Get a team ready for the Elite Four", why: "teaches the machines worth using and brings a second Pokémon up beside the strongest",
+    // After Victory Road rather than before: what lives by the far end of it is
+    // worth the most, and there is a nurse next door.
+    needs: ["VICTORY ROAD"], sets: [], lessons: true, done: readyForLeague,
+    *run(world, atlas) { return yield* prepareTeam(world, atlas); },
+  },
+  {
+    id: "CHAMPION", text: "Beat the Elite Four and the Champion", why: "is what all of it has been for",
+    also: ["LORELEI", "BRUNO", "AGATHA", "LANCE", "ELITE FOUR", "THE ELITE FOUR", "THE CHAMPION", "POKEMON LEAGUE"],
+    needs: ["TEAM"], sets: [0x4bc], sealed: true, done: flag(0x4bc),
+    *run(world, atlas, checkpoint) { return yield* league(world, atlas, checkpoint); },
+    /** What to do about having lost there too often: stronger, both of them. */
+    *toughen(world, atlas, times) { return yield* prepareTeam(world, atlas, { leader: 62 + times * 2, partner: 45 + times * 3 }); },
+  },
 ];
 
 const plain = (s) => String(s || "").toUpperCase().replace(/É/g, "E").replace(/[^A-Z0-9]/g, "");
 
 /** The milestone somebody means, or null. */
-export const goalOf = (name) => STORY.find((g) => plain(g.id) === plain(name)) || null;
+export const goalOf = (name) => STORY.find((g) => plain(g.id) === plain(name) || (g.also || []).some((a) => plain(a) === plain(name))) || null;
 
 /** A milestone and everything before it that is still to be done, in order. */
 export function chainTo(goal, state) {
@@ -317,12 +471,15 @@ export function chainTo(goal, state) {
 export function supposing(state, goals) {
   const sets = new Set(goals.flatMap((g) => g.sets));
   const things = new Set(goals.flatMap((g) => g.has || []));
+  const pressed = new Set(goals.flatMap((g) => g.vars || []));
   return {
     ...state,
     badges: goals.reduce((b, g) => b | (g.badge || 0), state.badges),
     surfs: state.surfs || goals.some((g) => g.surfs),
+    pushes: state.pushes || goals.some((g) => g.pushes),
     tea: state.tea || sets.has(0x2a6),
     flag: (id) => sets.has(id) || (!!state.flag && state.flag(id)),
+    var: (id) => (pressed.has(id) ? 100 : state.var ? state.var(id) : 0),
     has: (id) => things.has(id) || (!!state.has && state.has(id)),
   };
 }
@@ -352,11 +509,13 @@ export const canReach = (world, state, target) => !!target && !!world.travel(sta
 export function openings(world, state) {
   let made = null;
   return (index) => {
-    if (!made) {
-      made = STORY.map((goal) => chainTo(goal, state)).filter((c) => c.length).sort((a, b) => a.length - b.length)
-        .map((chain) => ({ chain, reached: world.reached(state.position, access(world, supposing(state, chain))) }));
-    }
-    const found = made.find((m) => m.reached && m.reached.any(index));
+    if (!made) made = STORY.map((goal) => chainTo(goal, state)).filter((c) => c.length).sort((a, b) => a.length - b.length).map((chain) => ({ chain }));
+    // Shortest first, and no further than it takes: each is a search of the
+    // whole world.
+    const found = made.find((m) => {
+      if (m.reached === undefined) m.reached = world.reached(state.position, access(world, supposing(state, m.chain)));
+      return m.reached && m.reached.any(index);
+    });
     return found ? found.chain : null;
   };
 }

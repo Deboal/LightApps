@@ -13,7 +13,7 @@ import { backToOverworld, centresOf, choose, cursorTo, face, goSafely, goTo, hea
 import { learnKeys, moveToSpare } from "./prompts.js";
 import { MOVES, moveName } from "./moves.js";
 import { slotOfMon } from "./recovery.js";
-import { CAN_SURF, SPECIES } from "./wild.js";
+import { SPECIES, canLearn } from "./wild.js";
 
 const WITHDRAW = 0;
 const DEPOSIT = 1;
@@ -22,6 +22,9 @@ const IN_PARTY = 1;
 const TITLE = 2;
 const COLUMNS = 6;
 const BOXES = 14;
+const HM_SURF = 341;
+const HM_STRENGTH = 342;
+const STRENGTH = MOVES.findIndex((m) => m.n === "STRENGTH");
 
 const knows = (mon, id) => !!mon.record && mon.record.moves.some((m) => m.id === id);
 const FIELD = ["CUT", "FLY", "SURF", "STRENGTH", "FLASH", "ROCK SMASH", "WATERFALL"].map((n) => MOVES.findIndex((m) => m.n === n));
@@ -192,7 +195,7 @@ export function* bringIn(world, species) {
  *
  * Judged by the record: the move is in it or it is not.
  */
-export function* teach(atlas, machine, move, mon) {
+export function* teach(atlas, machine, move, mon, spareAt = -1) {
   const bail = function* (reason) { yield* backToOverworld(); return { ok: false, reason }; };
   yield* settle(60);
   let state = yield* tap(BTN.START, { then: 50 });
@@ -235,7 +238,7 @@ export function* teach(atlas, machine, move, mon) {
   let quiet = 0;
   for (let i = 0; i < 60 * 60 && quiet < 30; i++) {
     const down = beat(i, { on: 4, cycle: 24 });
-    const answer = learnKeys(state, down, { must: true });
+    const answer = learnKeys(state, down, { must: true, spare: spareAt });
     state = yield answer !== null ? answer : down ? BTN.B : 0;
     quiet = state.screen === "overworld" && state.fieldLocked === false ? quiet + 1 : 0;
   }
@@ -244,7 +247,22 @@ export function* teach(atlas, machine, move, mon) {
   state = yield* settle(10);
   const now = state.party[slotOfMon(state.party, mon, slot)];
   if (!now || !knows(now, move)) return { ok: false, reason: `${mon.name} did not learn ${moveName(move)}` };
-  return { ok: true, gave: full ? moveName(old[moveToSpare(old)].id) : null };
+  return { ok: true, gave: full ? moveName(old[spareAt >= 0 ? spareAt : moveToSpare(old)].id) : null };
+}
+
+/**
+ * Who could push a boulder. Somebody who already can, then whoever has least
+ * to lose by it, which is the lowest level that can be taught.
+ */
+export function pusherFor(state) {
+  const party = (state.party || []).filter((m) => m.record);
+  const able = party.find((m) => knows(m, STRENGTH));
+  if (able) return { mon: able, ready: true };
+  const low = (all) => all.slice().sort((a, b) => a.level - b.level)[0];
+  const mine = low(party.filter((m) => canLearn(m.record.species, HM_STRENGTH)));
+  if (mine) return { mon: mine };
+  const stored = ((state.storage && state.storage.mons) || []).find((m) => canLearn(m.species, HM_STRENGTH));
+  return stored ? { species: stored.species } : null;
 }
 
 /**
@@ -262,8 +280,8 @@ export function surferFor(state) {
   const able = party.find((m) => knows(m, surf));
   if (able) return { mon: able, ready: true };
   const strongest = Math.max(0, ...party.map((m) => m.level));
-  const mine = first(party.filter((m) => CAN_SURF.has(m.record.species) && (m.record.species === lapras || m.level < strongest)));
+  const mine = first(party.filter((m) => canLearn(m.record.species, HM_SURF) && (m.record.species === lapras || m.level < strongest)));
   if (mine) return { mon: mine };
-  const stored = first(((state.storage && state.storage.mons) || []).filter((m) => CAN_SURF.has(m.species)));
+  const stored = first(((state.storage && state.storage.mons) || []).filter((m) => canLearn(m.species, HM_SURF)));
   return stored ? { species: stored.species } : null;
 }

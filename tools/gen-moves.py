@@ -36,9 +36,10 @@ for m in re.finditer(r"\[(MOVE_[A-Z0-9_]+)\]\s*=\s*\{(.*?)\n\s*\},", text, re.S)
         v = g.group(1)
         return int(v) if v.isdigit() else types.get(v, default)
     moves[ids[name]] = {"n": name[5:].replace("_", " "), "p": field("power"),
-                        "t": field("type", 0), "pp": field("pp", 0)}
+                        "t": field("type", 0), "pp": field("pp", 0),
+                        "a": field("accuracy", 0)}
 
-rows = [moves.get(i, {"n": "", "p": 0, "t": 0, "pp": 0}) for i in range(max(moves) + 1)]
+rows = [moves.get(i, {"n": "", "p": 0, "t": 0, "pp": 0, "a": 0}) for i in range(max(moves) + 1)]
 with open(OUT, "w") as f:
     f.write("""// moves.js -- generated from pokefirered's battle_moves.h. Do not hand-edit.
 //
@@ -50,7 +51,8 @@ with open(OUT, "w") as f:
 // Regenerate with `python3 tools/gen-moves.py <pokefirered>`.
 
 /** One row per move id, index 0 being "no move". `p` is base power, zero for
- *  a status move; `t` is the type id; `pp` is the maximum PP. */
+ *  a status move; `t` is the type id; `pp` is the maximum PP;
+ *  `a` is how often in a hundred it hits, zero for one that cannot miss. */
 export const MOVES = """)
     f.write(json.dumps(rows, separators=(",", ":")))
     f.write(""";

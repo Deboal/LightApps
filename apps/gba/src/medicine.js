@@ -7,6 +7,7 @@
 import { BTN, cursorStep } from "./buttons.js";
 import { beat } from "./drive.js";
 import { TYPES, against } from "./wild.js";
+import { slotOfMon } from "./recovery.js";
 
 /** What each gives back, by item id. */
 const GIVES = new Map([[13, 20], [22, 50], [26, 50], [27, 60], [28, 80], [29, 100], [21, 200], [20, 999], [19, 999]]);
@@ -58,6 +59,36 @@ export function cureFor(bag, mon, status, threatened = false) {
 
 /** How many potions worth having in a hard battle are in the bag. */
 export const stocked = (bag) => (bag ? bag.items.filter((i) => GIVES.has(i.id) && GIVES.get(i.id) >= 50).reduce((n, i) => n + i.count, 0) : 0);
+/** REVIVE and MAX REVIVE, the ordinary one first. */
+const REVIVES = [24, 25];
+
+/**
+ * Whoever is worth bringing round, or null: one of the two strongest, down,
+ * with something in the bag to do it.
+ */
+export function fallen(party, bag) {
+  const id = bag && REVIVES.find((r) => bag.items.some((i) => i.id === r && i.count > 0));
+  if (!id) return null;
+  const best = [...party].sort((a, b) => b.level - a.level).slice(0, 2);
+  const mon = best.find((m) => m.hp === 0);
+  return mon ? { id, mon } : null;
+}
+
+/**
+ * One of the two strongest on the bench and badly hurt, with something in the
+ * bag for it: `{ id, mon }`, or null. `out` is who is out, and it has to be
+ * somebody else, whose turn is well spent on this and on nothing better.
+ */
+export function resting(party, bag, out) {
+  const best = [...party].sort((a, b) => b.level - a.level).slice(0, 2);
+  if (best.includes(out)) return null;
+  for (const mon of best) {
+    const id = mon.hp > 0 && mon.hp < mon.maxHp * 0.65 ? potionFor(bag, mon, 1) : 0;
+    if (id) return { id, mon };
+  }
+  return null;
+}
+
 /** What to look for in a shop, best value for a strong Pokémon first. */
 export const WORTH_BUYING = [21, 28, 27, 22, 20];
 
@@ -69,7 +100,7 @@ const countIn = (bag, id) => { const i = bag && bag.items.find((t) => t.id === i
  * `keys(state, frame)` is the buttons for this frame while it is busy, and
  * null whenever the battle is somebody else's to play.
  */
-export function medic({ most = 8 } = {}) {
+export function medic({ most = 8, below = 10 } = {}) {
   let giving = null;
   let used = 0;
   let hit = 0;
@@ -78,7 +109,12 @@ export function medic({ most = 8 } = {}) {
 
   return {
     get used() { return used; },
-    keys(state, frame) {
+    get busy() { return !!giving; },
+    drop() { giving = null; last = null; },
+    /** `holding` is a turn better spent hitting; `losing` is one that is not;
+     *  `expect` is what the foe ought to do in a turn and
+     *  `worst` the most it could. */
+    keys(state, frame, { holding = false, losing = false, expect = 0, worst = 0 } = {}) {
       const { battle, bag, fight, screen, waiting } = state;
       const on = beat(frame);
       if (giving) {
@@ -91,8 +127,12 @@ export function medic({ most = 8 } = {}) {
         }
         if (done) return on ? BTN.B : 0;
         if (waiting && waiting.for === "chooseMon") {
-          // In a battle the game lists whoever is out first.
-          return on ? (state.menu && state.menu.slot !== 0 ? BTN.UP : BTN.A) : 0;
+          // In a battle the game lists whoever is out first, and hands the
+          // party over in the order it is showing.
+          const at = giving.who ? slotOfMon(state.party || [], giving.who, -1) : 0;
+          const now = state.menu ? state.menu.slot : 0;
+          if (at < 0 || !on) return 0;
+          return now === at ? BTN.A : now > at ? BTN.UP : BTN.DOWN;
         }
         if (screen === "bag") {
           const row = bag ? bag.items.findIndex((i) => i.id === giving.id) : -1;
@@ -113,10 +153,20 @@ export function medic({ most = 8 } = {}) {
       if (last && last.slot === now.slot && last.species === now.species) hit = Math.max(hit, last.hp - now.hp);
       else if (!last || last.species !== now.species) hit = Math.max(1, Math.round(mon.maxHp * 0.2));
       last = now;
-      if (spoilt || used >= most || !battle.trainer) return null;
+      hit = Math.max(hit, expect);
+      if (spoilt || used >= most || !battle.trainer || holding) return null;
+      // Whoever is out is not going to win this. Before they go down is the
+      // time to get up somebody who might.
+      const down = losing ? fallen(party, bag) || resting(party, bag, mon) : null;
+      if (down) {
+        giving = { id: down.id, who: down.mon, had: countIn(bag, down.id), since: frame };
+        return 0;
+      }
       // Not for one that was only sent in because nobody else could stand.
-      if (mon.level < Math.max(...party.map((m) => m.level)) - 10) return null;
-      const low = mon.hp <= Math.max(hit * 1.15, mon.maxHp * 0.3);
+      if (mon.level < Math.max(...party.map((m) => m.level)) - below) return null;
+      // One more like the worst of them and it is down, and it would not be
+      // after a potion.
+      const low = mon.hp <= Math.max(hit * 1.15, mon.maxHp * 0.3, worst < mon.maxHp ? worst : 0);
       const status = (fight.me && fight.me.status) || 0;
       const mine = mon.record ? TYPES[mon.record.species] || [] : [];
       const threatened = (TYPES[foe.species] || []).some((t) => against(t, mine) > 1);

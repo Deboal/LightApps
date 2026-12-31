@@ -13,7 +13,7 @@
 //
 // Run: node apps/gba/checks/game-checks.mjs
 
-import { partyOf, supports, gameName, inBattleOf, positionOf, sameTile, battleMenuOf, fieldLockedOf, readState } from "../src/game.js";
+import { partyOf, supports, gameName, inBattleOf, positionOf, sameTile, battleMenuOf, fieldLockedOf, readState, bagOf } from "../src/game.js";
 import { SYMBOLS, PARTY_MENU_SLOT, FOR } from "../src/symbols.js";
 
 let failures = 0;
@@ -222,6 +222,27 @@ const REAL = [
 
   const action = machine({ fn: SYMBOLS.HandleInputChooseAction[1] });
   const move = machine({ fn: SYMBOLS.HandleInputChooseMove[1], cursor: 3 });
+  // The last REVIVE leaves a hole in the bag, and there is more after it.
+  {
+    const iwram = new Uint8Array(0x8000), ewram = new Uint8Array(0x40000);
+    const put32 = (view, at, n) => { for (let i = 0; i < 4; i++) view[at + i] = (n >>> (i * 8)) & 0xff; };
+    put32(iwram, SYMBOLS.gSaveBlock1Ptr - IWRAM, EWRAM + 0x25000);
+    put32(iwram, SYMBOLS.gSaveBlock2Ptr - IWRAM, EWRAM + 0x24000);
+    [[21, 2], [0, 0], [19, 18]].forEach(([item, count], i) => put32(ewram, 0x25000 + 0x310 + i * 4, item | (count << 16)));
+    const bag = bagOf(iwram, ewram, "BPRE");
+    check("a gap in the bag is not the end of it", bag.items.length === 2 && bag.items[1].id === 19 && bag.items[1].count === 18);
+  }
+  // Two against two: the second of ours is the third battler, and once the
+  // first has been told what to do it is the one being asked.
+  {
+    const two = machine({ fn: 0, type: 1 | 8, active: 5 });
+    const at = FUNCS + 8;
+    const fn = SYMBOLS.HandleInputChooseTarget[1];
+    for (let i = 0; i < 4; i++) two.iwram[at + i] = (fn >>> (i * 8)) & 0xff;
+    two.ewram[SYMBOLS.gBattlerPartyIndexes - EWRAM + 4] = 1;
+    const read = battleMenuOf(two.iwram, two.ewram, "BPRE");
+    check("two against two, the one being asked is the one it is about", read.double && read.side === 2 && read.menu === "target" && read.active === 1);
+  }
   check("the action menu is recognised", battleMenuOf(action.iwram, action.ewram, "BPRE").menu === "action");
   check("so is the move list", battleMenuOf(move.iwram, move.ewram, "BPRE").menu === "move");
   check("and the cursor comes with it", battleMenuOf(move.iwram, move.ewram, "BPRE").cursor === 3);
@@ -351,6 +372,26 @@ const REAL = [
   const first = state.flag(0x54);
   memory.grow(1);
   check("a story flag outlives the memory it was read from", first && state.flag(0x54) && !state.flag(0x55));
+}
+
+{
+  // Halfway through moving its save the game has moved the pointer and not
+  // the save. What is there says the Champion is beaten.
+  const memory = new WebAssembly.Memory({ initial: 8 });
+  const core = { memory, gba_ewram: () => 65536, gba_ewram_len: () => 0x40000, gba_iwram: () => 65536 * 5, gba_iwram_len: () => 0x8000 };
+  const iw = new DataView(memory.buffer, 65536 * 5);
+  const point = (at) => iw.setUint32(SYMBOLS.gSaveBlock1Ptr - 0x03000000, at, true);
+  const vblank = (fn) => iw.setUint32(SYMBOLS.gMain - 0x03000000 + 0xc, fn, true);
+  const read = () => readState(core, "BPRE").flag(0x4bc);
+  new Uint8Array(memory.buffer, 65536 + 0x20040 + 0xee0)[0x4bc >> 3] |= 1 << (0x4bc & 7);
+  vblank(0x8056a15); point(0x02020000);
+  const before = read();
+  vblank(0); point(0x02020040);
+  check("a save on the move is read as it was before", !before && !read());
+  vblank(0x8056a15);
+  check("and where it was put down after that", read());
+  point(0x02020000); read(); vblank(0); point(0x02020040);
+  check("and not waited for forever", [1, 2, 3, 4].map(read).join() === "false,false,false,true");
 }
 
 console.log(failures ? `\n${failures} failed` : "\nall good");

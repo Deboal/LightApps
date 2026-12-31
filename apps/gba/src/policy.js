@@ -156,8 +156,9 @@ export function movePicker() {
   let left = false;
   let at = null;
   return {
-    /** The best move the game has not just turned down. */
-    pick(mon, foe = null, turn = null) {
+    /** The best move the game has not just turned down. `best` is whose
+     *  opinion of best to go by. */
+    pick(mon, foe = null, turn = null, best = bestMove) {
       const moves = movesOf(mon);
       if (!moves) return null;
       const pp = moves.map((m) => m.pp).join();
@@ -174,10 +175,10 @@ export function movePicker() {
       at = turn;
       left = false;
       const open = { ...mon, record: { ...mon.record, moves: moves.map((m, i) => (refused.has(i) ? { ...m, pp: 0 } : m)) } };
-      const best = bestMove(open, foe);
-      if (best) return best;
+      const found = best(open, foe);
+      if (found) return found;
       refused.clear();
-      return bestMove(mon, foe);
+      return best(mon, foe);
     },
     /** A was pressed on this one. */
     took(index) { chosen = index; },

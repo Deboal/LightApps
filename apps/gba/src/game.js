@@ -52,6 +52,7 @@ const LAYOUT = {
   battleType: SYMBOLS.gBattleTypeFlags,
   atActionMenu: SYMBOLS.HandleInputChooseAction,
   atMoveList: SYMBOLS.HandleInputChooseMove,
+  atTarget: SYMBOLS.HandleInputChooseTarget,
   atPartyMenu: SYMBOLS.WaitForMonSelection,
   script: SYMBOLS.gBattlescriptCurrInstr,
   scripting: SYMBOLS.gBattleScripting,
@@ -125,6 +126,7 @@ const MAIN_FLAGS = 0x439;
 const IN_BATTLE = 1 << 1;
 
 /** `BATTLE_TYPE_TRAINER`, from the game's own constants. */
+const BATTLE_TYPE_DOUBLE = 1 << 0;
 const BATTLE_TYPE_TRAINER = 1 << 3;
 /** The ghosts of the Pokémon Tower, and the bit that says the SILPH SCOPE
  *  has shown what one is. */
@@ -247,9 +249,13 @@ export function battleMenuOf(iwram, ewram, code) {
   if (!map || !map.controllerFuncs || !iwram || !ewram) return null;
 
   const at = map.controllerFuncs - IWRAM_BASE;
-  if (at < 0 || at + 4 > iwram.length) return null;
-  const fn =
-    (iwram[at] | (iwram[at + 1] << 8) | (iwram[at + 2] << 16) | (iwram[at + 3] << 24)) >>> 0;
+  if (at < 0 || at + 16 > iwram.length) return null;
+  // Two against two, there are two of ours, each with menus of its own: the
+  // first and third of the four. Whichever is being asked is who this is about.
+  const double = (word(ewram, map.battleType - EWRAM_BASE) & BATTLE_TYPE_DOUBLE) !== 0;
+  const asked = (which) => [map.atActionMenu, map.atMoveList, map.atTarget, map.atPartyMenu].some((l) => l.includes(word(iwram, at + which * 4)));
+  const side = double && !asked(0) && asked(2) ? 2 : 0;
+  const fn = word(iwram, at + side * 4);
 
   const cursorAt = map.moveCursor - EWRAM_BASE;
   if (cursorAt < 0 || cursorAt >= ewram.length) return null;
@@ -275,22 +281,25 @@ export function battleMenuOf(iwram, ewram, code) {
       // list is its own proof that the right one was found.
       map.atActionMenu.includes(fn) ? "action"
       : map.atMoveList.includes(fn) ? "move"
+      : map.atTarget.includes(fn) ? "target"
       // "Choose a POKéMON", which the game also opens by itself when the one
       // that was out faints. Learned by opening it: A picks the highlighted
       // party member, and A again takes SHIFT, which is already under the
       // cursor. Two presses and the next one is out.
       : map.atPartyMenu.includes(fn) ? "party"
       : null,
-    cursor: at8(map.moveCursor) & 3,
+    /** Two against two, and which of the four battlers this is about. */
+    double, side,
+    cursor: at8(map.moveCursor + side) & 3,
     /** FIGHT 0, BAG 1, POKéMON 2, RUN 3 — the same XOR grid as the moves. */
-    action: at8(map.actionCursor) & 3,
+    action: at8(map.actionCursor + side) & 3,
     /** Which party member is actually out.
      *
      *  `gBattlerPartyIndexes` is one entry per battler and the player is the
      *  first, so the low byte of entry zero is the slot. This used to read
      *  `gPartyMenu + 8` instead -- the party menu's *type* -- which is zero in
      *  an ordinary battle and so looked correct until the menu opened. */
-    active: at8(map.battlerParty),
+    active: at8(map.battlerParty + side * 2),
     /** Where the cursor sits in the party menu, in battle or out of it. */
     slot: at8(map.partyMenuSlot),
     /** Whether this is a trainer, who cannot be run from.
@@ -641,6 +650,12 @@ function battlerOf(ewram, map, which) {
     attack: half(ewram, at + 2), defense: half(ewram, at + 4),
     spAttack: half(ewram, at + 8), spDefense: half(ewram, at + 10),
     types: [ewram[at + 0x21], ewram[at + 0x22]],
+    speed: half(ewram, at + 6),
+    moves: [0, 1, 2, 3].map((i) => half(ewram, at + 0x0c + i * 2)),
+    ability: ewram[at + 0x20],
+    /** Raised and lowered stats, 6 being neither: HP, Attack, Defense, Speed,
+     *  Special Attack, Special Defense. */
+    stages: Array.from(ewram.subarray(at + 0x18, at + 0x1e)),
     hp: half(ewram, at + 0x28), level: ewram[at + 0x2a],
     status: word(ewram, at + 0x4c),
   };
@@ -653,9 +668,15 @@ const CAUGHT = 7;
 export function fightOf(ewram, code) {
   const map = KNOWN[code];
   if (!map || !ewram) return null;
+  const double = (word(ewram, map.battleType - EWRAM_BASE) & BATTLE_TYPE_DOUBLE) !== 0;
+  const foe = battlerOf(ewram, map, 1);
+  // Of two in front, whichever is still standing.
+  const other = double ? battlerOf(ewram, map, 3) : null;
   return {
     me: battlerOf(ewram, map, 0),
-    foe: battlerOf(ewram, map, 1),
+    /** The second of ours, two against two. */
+    beside: double ? battlerOf(ewram, map, 2) : null,
+    foe: other && other.hp > 0 && !(foe && foe.hp > 0) ? other : foe,
     caught: (ewram[map.outcome - EWRAM_BASE] & 0x7f) === CAUGHT,
   };
 }
@@ -691,6 +712,7 @@ const BORDER = 7;
  * has walked up to you is not where the map says, and an item ball that has
  * been taken is not here at all.
  */
+const BOULDER = 97;
 export function objectsOf(ewram, code) {
   const map = KNOWN[code];
   if (!map || !ewram) return [];
@@ -705,6 +727,7 @@ export function objectsOf(ewram, code) {
       facing: (ewram[at + 0x18] & 15) - 1,
       mapGroup: ewram[at + 0x0a], mapNum: ewram[at + 9],
       player: (ewram[at + 2] & 1) === 1,
+      boulder: ewram[at + 5] === BOULDER,
     });
   }
   return out;
@@ -730,7 +753,11 @@ export function bagOf(iwram, ewram, code) {
     const out = [];
     for (let i = 0; i < size; i++) {
       const id = half(ewram, one + at + i * 4);
-      if (!id) break;
+      // Not the end. The last of something leaves a gap where it was until
+      // the bag is next opened, which closes them up, so a row counted past
+      // the gaps is the row it will be on. Stopping here lost eighteen FULL
+      // RESTOREs the moment the last REVIVE was used.
+      if (!id) continue;
       out.push({ id, count: half(ewram, one + at + i * 4 + 2) ^ (key & 0xffff) });
     }
     return out;
@@ -815,6 +842,9 @@ const FLAG_GOT_TEA = 0x2a6;
 const FLAG_SHIP_GONE = 0x087;
 const FLAGS = 0xee0;
 const FLAG_BYTES = 0x120;
+const VARS = 0x1000;
+const VAR_BYTES = 0x200;
+const FIRST_VAR = 0x4000;
 
 /** Every story flag, copied out, or null when the save is not readable. */
 function flagsOf(iwram, ewram, code) {
@@ -822,6 +852,14 @@ function flagsOf(iwram, ewram, code) {
   if (!map || !iwram || !ewram) return null;
   const at = word(iwram, map.saveBlock - IWRAM_BASE) - EWRAM_BASE;
   return at > 0 && at + FLAGS + FLAG_BYTES < ewram.length ? ewram.slice(at + FLAGS, at + FLAGS + FLAG_BYTES) : null;
+}
+
+/** Every story variable, copied out: a number each, where a flag is a bit. */
+function varsOf(iwram, ewram, code) {
+  const map = KNOWN[code];
+  if (!map || !iwram || !ewram) return null;
+  const at = word(iwram, map.saveBlock - IWRAM_BASE) - EWRAM_BASE;
+  return at > 0 && at + VARS + VAR_BYTES < ewram.length ? ewram.slice(at + VARS, at + VARS + VAR_BYTES) : null;
 }
 
 /** One of the game's story flags, or null when the save is not readable. */
@@ -832,14 +870,41 @@ export function flagOf(iwram, ewram, code, flag) {
   return at > 0 && at < ewram.length ? ((ewram[at] >> (flag & 7)) & 1) === 1 : null;
 }
 
+/** What each machine read last: where its save was, and what came of it. */
+const lastRead = new WeakMap();
+/** Longer than the copy takes, and too short to matter if this is wrong. */
+const MOVING = 3;
+const VBLANK_CALLBACK = 0xc;
+
 /**
  * Everything a policy is given, read in one place.
  *
  * The app, the headless harness and the checks each used to assemble this by
  * hand, so a new read had to be added three times and the one that was missed
  * behaved like the bug had never been fixed.
+ *
+ * Going into a battle or through a door, the game picks its save up and puts
+ * it down a few bytes along, with the screen's interrupt off while it does.
+ * A frame taken between moving the pointer and moving the save has a million
+ * in the bank and flags set for things that never happened, and "is it done
+ * yet?" is asked every frame: one start in two at the Champion's door was told
+ * he was beaten before he had spoken. That frame is the one before it again.
  */
 export function readState(core, code) {
+  const map = KNOWN[code];
+  const i = iwram(core);
+  const at = map && map.saveBlock && map.main && i ? word(i, map.saveBlock - IWRAM_BASE) : 0;
+  const last = lastRead.get(core);
+  if (last && at && at !== last.at && last.held < MOVING && word(i, map.main - IWRAM_BASE + VBLANK_CALLBACK) === 0) {
+    last.held += 1;
+    return last.state;
+  }
+  const state = readNow(core, code);
+  lastRead.set(core, { at, held: 0, state });
+  return state;
+}
+
+function readNow(core, code) {
   const e = ewram(core);
   const i = iwram(core);
   // Copied, not looked up later. A view over the machine goes dead when its
@@ -847,6 +912,7 @@ export function readState(core, code) {
   // answers "not set" to everything.
   const flags = flagsOf(i, e, code);
   const flag = (id) => !!flags && ((flags[id >> 3] >> (id & 7)) & 1) === 1;
+  const vars = varsOf(i, e, code);
   const bag = bagOf(i, e, code);
   let badges = 0;
   for (let b = 0; b < 8; b++) if (flag(FLAG_BADGES + b)) badges |= 1 << b;
@@ -865,6 +931,8 @@ export function readState(core, code) {
     badges,
     /** Any story flag, as it stood when this was read. */
     flag,
+    /** Any story variable, by its number from 0x4000. */
+    var: (id) => (vars && id >= FIRST_VAR && id < FIRST_VAR + VAR_BYTES / 2 ? half(vars, (id - FIRST_VAR) * 2) : 0),
     fight: fightOf(e, code),
     bag,
     /** Whether something is in the bag, in any pocket that can be read. */
