@@ -870,14 +870,41 @@ export function flagOf(iwram, ewram, code, flag) {
   return at > 0 && at < ewram.length ? ((ewram[at] >> (flag & 7)) & 1) === 1 : null;
 }
 
+/** What each machine read last: where its save was, and what came of it. */
+const lastRead = new WeakMap();
+/** Longer than the copy takes, and too short to matter if this is wrong. */
+const MOVING = 3;
+const VBLANK_CALLBACK = 0xc;
+
 /**
  * Everything a policy is given, read in one place.
  *
  * The app, the headless harness and the checks each used to assemble this by
  * hand, so a new read had to be added three times and the one that was missed
  * behaved like the bug had never been fixed.
+ *
+ * Going into a battle or through a door, the game picks its save up and puts
+ * it down a few bytes along, with the screen's interrupt off while it does.
+ * A frame taken between moving the pointer and moving the save has a million
+ * in the bank and flags set for things that never happened, and "is it done
+ * yet?" is asked every frame: one start in two at the Champion's door was told
+ * he was beaten before he had spoken. That frame is the one before it again.
  */
 export function readState(core, code) {
+  const map = KNOWN[code];
+  const i = iwram(core);
+  const at = map && map.saveBlock && map.main && i ? word(i, map.saveBlock - IWRAM_BASE) : 0;
+  const last = lastRead.get(core);
+  if (last && at && at !== last.at && last.held < MOVING && word(i, map.main - IWRAM_BASE + VBLANK_CALLBACK) === 0) {
+    last.held += 1;
+    return last.state;
+  }
+  const state = readNow(core, code);
+  lastRead.set(core, { at, held: 0, state });
+  return state;
+}
+
+function readNow(core, code) {
   const e = ewram(core);
   const i = iwram(core);
   // Copied, not looked up later. A view over the machine goes dead when its

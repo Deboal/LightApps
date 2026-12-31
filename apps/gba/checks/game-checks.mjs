@@ -374,5 +374,25 @@ const REAL = [
   check("a story flag outlives the memory it was read from", first && state.flag(0x54) && !state.flag(0x55));
 }
 
+{
+  // Halfway through moving its save the game has moved the pointer and not
+  // the save. What is there says the Champion is beaten.
+  const memory = new WebAssembly.Memory({ initial: 8 });
+  const core = { memory, gba_ewram: () => 65536, gba_ewram_len: () => 0x40000, gba_iwram: () => 65536 * 5, gba_iwram_len: () => 0x8000 };
+  const iw = new DataView(memory.buffer, 65536 * 5);
+  const point = (at) => iw.setUint32(SYMBOLS.gSaveBlock1Ptr - 0x03000000, at, true);
+  const vblank = (fn) => iw.setUint32(SYMBOLS.gMain - 0x03000000 + 0xc, fn, true);
+  const read = () => readState(core, "BPRE").flag(0x4bc);
+  new Uint8Array(memory.buffer, 65536 + 0x20040 + 0xee0)[0x4bc >> 3] |= 1 << (0x4bc & 7);
+  vblank(0x8056a15); point(0x02020000);
+  const before = read();
+  vblank(0); point(0x02020040);
+  check("a save on the move is read as it was before", !before && !read());
+  vblank(0x8056a15);
+  check("and where it was put down after that", read());
+  point(0x02020000); read(); vblank(0); point(0x02020040);
+  check("and not waited for forever", [1, 2, 3, 4].map(read).join() === "false,false,false,true");
+}
+
 console.log(failures ? `\n${failures} failed` : "\nall good");
 process.exit(failures ? 1 : 0);

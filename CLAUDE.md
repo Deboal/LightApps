@@ -128,6 +128,10 @@ it ("every Pokémon has fainted"), a record mid-write hides the Pokémon being
 trained ("reached level 36", said of whoever stood in its old slot), and a
 clone answers to its twin's identity. Hold the last buttons and look again.
 
+The worst of them is caught in `readState` itself. The game moves its save in
+memory on the way into a battle, and a frame taken halfway has every flag
+wrong at once; it is answered with the frame before.
+
 **A is not a safe default.** It is right for text and wrong for a question.
 `prompts.js` owns the two in a battle that cost something -- the move being
 deleted and who comes in next -- and both the grinder and the walk to a Centre
